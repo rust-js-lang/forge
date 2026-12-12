@@ -29,3 +29,29 @@ fn public_workflows_preserve_active_work_and_use_standard_workers() {
     assert!(full.contains("fail-fast: false"));
     assert!(!full.contains("pull_request:"));
 }
+
+#[test]
+fn shared_compiler_key_tracks_rust_js_inputs_and_outcomes_are_per_shard() {
+    let full = include_str!("../.github/workflows/forge.yml");
+    for input in [
+        "src",
+        "crates",
+        "std/manifest.json",
+        "std/compiled-std.json",
+        "rust-toolchain.toml",
+        "build.rs",
+        "rustc-rpath.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".cargo",
+        "vendor",
+    ] {
+        assert!(full.split_whitespace().any(|s| s == input), "{input}");
+    }
+    assert!(full.contains("runner.arch }}-${{ steps.plan.outputs.compiler_key }}"));
+    assert!(full.contains("matrix.part }}-of-${{ needs.build.outputs.count }}-"));
+    let before = full.find("scripts/saved-outcomes.ts unpack").unwrap();
+    let run = full.find("forge worker source").unwrap();
+    let after = full.find("scripts/saved-outcomes.ts pack").unwrap();
+    assert!(before < run && run < after);
+}

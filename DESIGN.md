@@ -10,7 +10,7 @@ Forge CLI coordinates trusted machines and checks their combined evidence.
 |---|---|---|
 | `forge corpus` | Build once in the working tree, then run the selected corpus cases across local cores. | The requested names passed on this machine. Uncommitted edits are allowed. |
 | `forge fleet` | Run one job per SSH alias at a clean published revision. Each Mac keeps a dedicated checkout and builds its compiler and native references locally. | The coordinator verified all parts of the full corpus. |
-| Forge Actions matrix | Resolve Rust.js main once, restore the exact revision’s Linux compiler or build once and pass its SHA-256 to the parallel workers and final verifier. | All parts used that binary and covered the corpus. |
+| Forge Actions matrix | Resolve Rust.js main once, reuse a Linux compiler for identical inputs or build once and pass its SHA-256 to the parallel workers and final verifier. | All parts used that binary and covered the corpus. |
 | Rust.js checks | The in-tree scheduler serves `check:fast` and `scripts/test.ts`, including the existing parallel Actions jobs. | Each runner validates its own assigned cases. The upstream workflow owns the complete check. |
 
 The CLI forwards build, check, suite and mutation commands to the existing
@@ -23,7 +23,9 @@ Fast CLI checks run on main pushes and pull requests. Runtime, build and
 integration changes on main also trigger a two-worker corpus matrix. Each
 queue finishes the active run and keeps the newest pending head. Manual
 runs have a separate queue. Standard Ubuntu runners use read-only repository
-permissions and never connect to the Macs.
+permissions and never connect to the Macs. Compiler reuse requires matching
+build inputs and platform. Each shard can reuse the native and comparison
+outcomes the Rust.js harness validates against its current inputs.
 
 ## Continuous local feedback
 

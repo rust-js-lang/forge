@@ -134,7 +134,9 @@ The [concurrency rule](https://docs.github.com/en/actions/how-tos/write-workflow
 applies separately to each ref and workflow. Dispatches have their own group.
 
 The integration resolves Rust.js main once and caches its debug compiler
-by exact commit and runner platform. Every worker checks the shared SHA-256,
+by tracked compiler inputs and runner platform. Test-only changes can reuse
+the same compiler. Workers restore their own bounded Rust.js outcome stores
+and check the shared SHA-256. Each worker
 builds native references for its own cases, and reports results. The final
 job verifies the receipts and uploads a dashboard in `verified-profile`.
 Use the fast checks for quick feedback and let a full run finish.

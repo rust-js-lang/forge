@@ -29,6 +29,28 @@ job allocations, the first run had 15 hits and 49 misses. The second had
 63 hits, one miss and eight bypasses. Both ran 30 tests including controls.
 This is evidence of reuse in the sample. It does not measure a fleet speedup.
 
+## Full local runs at Rust.js a2ccd87cb
+
+On 2026-12-12 the 14-core development Mac ran `forge build .`, then
+`forge corpus .` twice with no intervening edits. The standalone build took
+0.461 s with 212 fresh Cargo artifacts. The two sweeps used the same compiler
+and verified identical names. Native outcomes were already populated.
+
+| Sweep | Elapsed | JS hits | Eligible misses | Bypasses | Cases | Controls |
+|---|---:|---:|---:|---:|---:|---:|
+| First CLI sweep | 181.902 s | 0 | 9,420 | 151 | 3,228 | 14 |
+| Immediate repeat | 14.897 s | 9,274 | 146 | 147 | 3,228 | 14 |
+
+The repeat reused 98.45% of eligible compiles and was 12.2× faster
+than the first sweep. The 350 skipped registrations were the 14 controls on the
+other 25 parts. One pair measures warm reuse on this machine. It cannot
+isolate scheduling effects or predict speedups on the fleet.
+
+The separate push check took 380.922 s across 506 jobs. It ran 8,496 Bun
+tests, reported 604 skipped registrations and verified 3,228 cases. Its
+v5 store was cold. The fast check and focused corpus runner have different
+environments and did not share compiler entries in this sample.
+
 ## Experiments to run next
 
 Measure the per-host cost of native compilation, JS compilation and JS execution independently. Share immutable compiler artifacts between compatible machines only after checking the toolchain and library closure. Test changing a fixture and restoring its bytes, warming one branch and requesting a sibling, killing a worker and corrupting a cache entry mid-run. Compare against a clean compiler for every scenario.

@@ -54,17 +54,22 @@ jobs:
           commit=$(git -C source rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "count=$PARTS" >> "$GITHUB_OUTPUT"
+          # Match Rust.js build.rs plus Cargo configuration and vendored code.
+          # Git's tree records bind names, object IDs and file modes.
+          set -o pipefail
+          compiler_key=$(git -C source ls-tree -rz HEAD -- src crates std/manifest.json std/compiled-std.json rust-toolchain.toml build.rs rustc-rpath.rs Cargo.toml Cargo.lock .cargo vendor | sha256sum | cut -d' ' -f1)
+          echo "compiler_key=$compiler_key" >> "$GITHUB_OUTPUT"
           echo "Forge \`$GITHUB_SHA\` · Rust.js \`$commit\` · $PARTS workers" >> "$GITHUB_STEP_SUMMARY"
           echo "matrix=$(jq -cn --argjson n "$PARTS" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"
       - run: rustup update stable --no-self-update && cargo build --locked
       - run: target/debug/forge inventory source
-      # Only trusted main builds populate this exact-revision cache. No
+      # Reuse the compiler only for identical tracked build inputs. No
       # partial restores, mutable targets, Cargo credentials or PR writes.
       - id: compiler
         uses: actions/cache@v6
         with:
           path: source/target/debug/rust-js
-          key: forge-compiler-v1-ubuntu24-${{ runner.arch }}-${{ steps.plan.outputs.commit }}
+          key: forge-compiler-v2-ubuntu24-${{ runner.arch }}-${{ steps.plan.outputs.compiler_key }}
       - if: steps.compiler.outputs.cache-hit != 'true'
         run: target/debug/forge build source
       - run: echo "Compiler cache hit · $HIT" >> "$GITHUB_STEP_SUMMARY"
@@ -115,12 +120,25 @@ jobs:
       - run: tar -xzf tools.tgz
       - working-directory: source
         run: rustup show && bun install --frozen-lockfile
+      # Upstream stores check their own inputs. Unlike the binary, a previous
+      # revision's observations can seed this shard without granting a pass.
+      - uses: actions/cache@v6
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: source/.cache/native-outcomes.tar
+          key: forge-outcomes-v1-ubuntu24-${{ runner.arch }}-${{ matrix.part }}-of-${{ needs.build.outputs.count }}-${{ needs.build.outputs.commit }}
+          restore-keys: forge-outcomes-v1-ubuntu24-${{ runner.arch }}-${{ matrix.part }}-of-${{ needs.build.outputs.count }}-
+      - working-directory: source
+        run: bun scripts/saved-outcomes.ts unpack
       - env:
           FORGE_BINARY_SHA256: ${{ needs.build.outputs.digest }}
           COMMIT: ${{ needs.build.outputs.commit }}
           PART: ${{ matrix.part }}
           COUNT: ${{ needs.build.outputs.count }}
         run: target/debug/forge worker source "$COMMIT" "$GITHUB_RUN_ID" "$PART/$COUNT" "receipt-$PART.json"
+      - working-directory: source
+        if: success() && github.ref == 'refs/heads/main'
+        run: bun scripts/saved-outcomes.ts pack
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
