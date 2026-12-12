@@ -54,3 +54,26 @@ environments and did not share compiler entries in this sample.
 ## Experiments to run next
 
 Measure the per-host cost of native compilation, JS compilation and JS execution independently. Share immutable compiler artifacts between compatible machines only after checking the toolchain and library closure. Test changing a fixture and restoring its bytes, warming one branch and requesting a sibling, killing a worker and corrupting a cache entry mid-run. Compare against a clean compiler for every scenario.
+
+## Public Actions validation on 2026-12-12
+
+The [Rust.js Check workflow](https://github.com/rust-js-lang/rust-js/actions/runs/48979227395)
+at a2ccd87cb passed in 17 min 28 s including queue time. Its six test shards
+reported 8,495 passing Bun tests. Comparing the individual cases in all 84
+JUnit files to local per-file counts explained the one-test difference.
+Linux skipped the [macOS memory-limit test](https://github.com/rust-js-lang/rust-js/blob/a2ccd87cb/test/child.test.ts#L315).
+
+The separate [Forge integration](https://github.com/rust-js-lang/forge/actions/runs/48979619279)
+at baaebb2 used the same Rust.js revision on standard Ubuntu runners. The
+shared build job took 325 s. Two workers used four slots each and ran
+1,614 cases each in 335.6 s and 332.2 s of test time. Their jobs overlapped.
+Both receipts used one compiler digest. The verifier and an independent
+local replay of the receipts confirmed 3,228 distinct assigned cases and
+14 controls. The build and two outcome caches were saved. A future run
+is needed to measure their restore time.
+
+The [superseded matrix](https://github.com/rust-js-lang/forge/actions/runs/48979127416)
+allocated zero jobs. The [active matrix](https://github.com/rust-js-lang/forge/actions/runs/48978796588)
+finished successfully while the latest head waited. The manual matrix
+ran separately. These are hosted Linux observations. The Mac fleet still
+requires a run on reachable machines.

@@ -13,9 +13,8 @@ Forge CLI coordinates trusted machines and checks their combined evidence.
 | Forge Actions matrix | Resolve Rust.js main once, reuse a Linux compiler for identical inputs or build once and pass its SHA-256 to the parallel workers and final verifier. | All parts used that binary and covered the corpus. |
 | Rust.js checks | The in-tree scheduler serves `check:fast` and `scripts/test.ts`, including the existing parallel Actions jobs. | Each runner validates its own assigned cases. The upstream workflow owns the complete check. |
 
-The CLI forwards build, check, suite and mutation commands to the existing
-tools. Cargo still schedules an individual compiler build. Distributed work
-consists of independent native builds, compiler invocations and tests.
+Cargo schedules each compiler build. Forge distributes independent native
+builds, compiler invocations and tests. Rust.js owns checks and mutations.
 
 ## Public CI
 
@@ -29,12 +28,11 @@ outcomes the Rust.js harness validates against its current inputs.
 
 ## Continuous local feedback
 
-`forge watch` checks the initial edit and coalesces subsequent saves. Its
-SHA-256 input ID covers HEAD and the names, modes and contents of dirty or
-untracked files reported by Git. Ignored artifacts stay outside that ID.
-Two matching observations start a check. A different ID at completion
-supersedes the result and queues the latest edit. This is local feedback,
-not an immutable snapshot. Named cases restrict the watch to the corpus.
+`forge watch` hashes HEAD and Git-reported dirty and untracked names, modes
+and contents. Two matching observations start a check. A changed hash at
+completion supersedes the result and queues the latest edit. Named cases
+restrict the watch to the corpus. Ignored inputs and transient edits can
+escape detection.
 
 ## Scheduling and evidence
 
@@ -68,9 +66,9 @@ The CLI can import Rust.js Check job spans and test-shard JUnit counts
 without starting a workflow. The dashboard, text reports and traces share
 the local history. Imported counts convey no additional coverage guarantee.
 
-The Rust.js v5 compile cache checks output bytes before reuse and counts
-hits, misses, bypasses and damage. Code that reads excluded scheduling
-variables bypasses reuse. Mutable caches stay local.
+The v5 compile cache verifies output bytes and counts hits, misses, bypasses
+and damage. Reading excluded scheduling variables disables reuse. Mutable
+cache directories stay local.
 
 ## Trust and failure
 
