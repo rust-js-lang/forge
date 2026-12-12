@@ -62,7 +62,6 @@ jobs:
           echo "Forge \`$GITHUB_SHA\` · Rust.js \`$commit\` · $PARTS workers" >> "$GITHUB_STEP_SUMMARY"
           echo "matrix=$(jq -cn --argjson n "$PARTS" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"
       - run: rustup update stable --no-self-update && cargo build --locked
-      - run: target/debug/forge inventory source
       # Reuse the compiler only for identical tracked build inputs. No
       # partial restores, mutable targets, Cargo credentials or PR writes.
       - id: compiler
@@ -120,9 +119,13 @@ jobs:
       - run: tar -xzf tools.tgz
       - working-directory: source
         run: rustup show && bun install --frozen-lockfile
+      # Reuse this worker's pinned toolchain for Cargo metadata.
+      - if: matrix.part == 1
+        run: target/debug/forge inventory source
       # Upstream stores check their own inputs. Unlike the binary, a previous
       # revision's observations can seed this shard without granting a pass.
-      - uses: actions/cache@v6
+      - id: outcomes
+        uses: actions/cache@v6
         if: github.ref == 'refs/heads/main'
         with:
           path: source/.cache/native-outcomes.tar
@@ -137,7 +140,7 @@ jobs:
           COUNT: ${{ needs.build.outputs.count }}
         run: target/debug/forge worker source "$COMMIT" "$GITHUB_RUN_ID" "$PART/$COUNT" "receipt-$PART.json"
       - working-directory: source
-        if: success() && github.ref == 'refs/heads/main'
+        if: success() && github.ref == 'refs/heads/main' && steps.outcomes.outputs.cache-hit != 'true'
         run: bun scripts/saved-outcomes.ts pack
       - uses: actions/upload-artifact@v7
         if: failure()

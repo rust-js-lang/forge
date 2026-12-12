@@ -2,7 +2,8 @@
 
 Forge shortens the path from a compiler edit to a reproducible counterexample.
 Rust.js owns the compiler, the test oracle and the portable scheduler. The
-Forge CLI coordinates trusted machines and checks their combined evidence.
+Forge CLI drives local development and verifies parallel GitHub Actions runs.
+SSH fleet support remains experimental.
 
 ## Execution paths
 
@@ -25,7 +26,9 @@ queue finishes the active run and keeps the newest pending head. Manual
 runs have a separate queue. Standard Ubuntu runners use read-only repository
 permissions and never connect to the Macs. Compiler reuse requires matching
 build inputs and platform. Each shard can reuse the native and comparison
-outcomes the Rust.js harness validates against its current inputs.
+outcomes the Rust.js harness validates against its current inputs. Only the
+first shard collects inventory using its installed toolchain. Exact outcome
+cache hits skip packing because the archive already exists.
 
 ## Continuous local feedback
 

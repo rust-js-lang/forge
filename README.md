@@ -93,7 +93,7 @@ arguments, machines and cache states. A missing count means unknown. An open
 record can outlive an interrupted process. Mutation runs record wall time and
 status, with the detailed phase breakdown in the native console output.
 
-## Several trusted Macs
+## Experimental SSH support
 
 ```sh
 forge doctor ../rust-js machine-01 machine-02 machine-03
@@ -143,8 +143,9 @@ applies separately to each ref and workflow. Dispatches have their own group.
 The integration resolves Rust.js main once and caches its debug compiler
 by tracked compiler inputs and runner platform. Test-only changes can reuse
 the same compiler. Workers restore their own bounded Rust.js outcome stores
-and check the shared SHA-256. Each worker
-builds native references for its own cases, and reports results. The final
+and check the shared SHA-256. The first worker prints the inventory. Each
+worker builds missing native references for its own cases and reports results.
+An exact archive hit skips repacking. All workers still run the harness. The final
 job verifies the receipts and uploads a dashboard in `verified-profile`.
 Use the fast checks for quick feedback and let a full run finish.
 
@@ -169,6 +170,8 @@ corresponding target/debug/rust-js binary on every worker. The older
 `forge run ROOT COMMIT I/N` runs a single Bun process without a receipt.
 
 ## Development
+
+CLI integration tests use Git, Bun and Node.
 
 ```sh
 cargo fmt --check

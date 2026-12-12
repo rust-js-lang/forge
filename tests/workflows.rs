@@ -55,3 +55,17 @@ fn shared_compiler_key_tracks_rust_js_inputs_and_outcomes_are_per_shard() {
     let after = full.find("scripts/saved-outcomes.ts pack").unwrap();
     assert!(before < run && run < after);
 }
+
+#[test]
+fn inventory_reuses_the_first_workers_toolchain_and_exact_hits_skip_packing() {
+    let full = include_str!("../.github/workflows/forge.yml");
+    let setup = full.find("rustup show && bun install").unwrap();
+    let inventory = full.find("forge inventory source").unwrap();
+    assert_eq!(full.matches("forge inventory source").count(), 1);
+    assert!(setup < inventory && inventory < full.find("forge worker source").unwrap());
+    assert!(
+        full.contains("if: matrix.part == 1\n        run: target/debug/forge inventory source")
+    );
+    assert!(full.contains("id: outcomes\n        uses: actions/cache@"));
+    assert!(full.contains("steps.outcomes.outputs.cache-hit != 'true'\n        run: bun scripts/saved-outcomes.ts pack"));
+}
