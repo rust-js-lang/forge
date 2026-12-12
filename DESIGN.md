@@ -47,12 +47,13 @@ by changing its denominator. A worker checks the revision and clean working
 tree before and after execution. These checks cannot detect a transient edit,
 so workers need exclusive checkouts. Local dependencies must be provisioned.
 
-The first CLI exposes planning and single-part execution. Operators can place
-parts on different machines. It does not yet dispatch, aggregate, certify an
-environment or publish results. A successful part is only a local observation.
-The next step is to collect receipts for a fixed plan and reject missing,
-duplicate, stale, failed and mismatched parts. Cross-check membership against
-the upstream harness before accepting aggregate evidence.
+The original plan and run commands remain available. The corpus worker now
+uses the upstream Forge scheduler and fresh JUnit files. The coordinator
+checks actual case membership against its own sorted plan. GitHub Actions
+shares a compiler by SHA-256. SSH workers use independent builds, which may
+differ by absolute paths. A receipt carries the binary digest and versions
+of Rust, Node and Bun. The fleet runs one SSH job per alias. The durable
+scheduler and automatic retries below are future work.
 
 ## Scheduling across nine machines
 

@@ -1,0 +1,129 @@
+name: Forge
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: Parallel Rust.js corpus workers
+        type: choice
+        options: ['2', '4', '9']
+        default: '2'
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: rustup update stable --no-self-update
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: rust-js-lang/rust-js
+          ref: main
+          path: source
+          persist-credentials: false
+      - id: plan
+        env:
+          PARTS: ${{ inputs.parts }}
+        run: |
+          echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --argjson n "$PARTS" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"
+      - run: rustup update stable --no-self-update && cargo build --locked
+      - working-directory: source
+        run: rustup show && cargo build --locked
+      - id: pack
+        run: |
+          echo "digest=$(sha256sum source/target/debug/rust-js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          tar -czf tools.tgz target/debug/forge source/target/debug/rust-js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tools
+          path: tools.tgz
+          retention-days: 1
+  corpus:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: rust-js-lang/rust-js
+          ref: ${{ needs.build.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: source/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - uses: actions/download-artifact@v8
+        with:
+          name: tools
+      - run: tar -xzf tools.tgz
+      - working-directory: source
+        run: rustup show && bun install --frozen-lockfile
+      - env:
+          FORGE_BINARY_SHA256: ${{ needs.build.outputs.digest }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          PART: ${{ matrix.part }}
+          COUNT: ${{ inputs.parts }}
+        run: target/debug/forge worker source "$COMMIT" "$GITHUB_RUN_ID" "$PART/$COUNT" "receipt-$PART.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: receipt-${{ matrix.part }}
+          path: receipt-*.json
+          if-no-files-found: error
+          retention-days: 7
+  verify:
+    needs: [build, corpus]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: rust-js-lang/rust-js
+          ref: ${{ needs.build.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tools
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: receipt-*
+          merge-multiple: true
+      - env:
+          FORGE_BINARY_SHA256: ${{ needs.build.outputs.digest }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          COUNT: ${{ inputs.parts }}
+        run: |
+          tar -xzf tools.tgz target/debug/forge
+          target/debug/forge verify source "$COMMIT" "$GITHUB_RUN_ID" "$COUNT" receipt-*.json

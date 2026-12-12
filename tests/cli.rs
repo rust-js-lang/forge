@@ -134,3 +134,87 @@ fn rejects_source_changes_during_a_passing_run() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("uncommitted changes"));
 }
+
+#[test]
+fn aggregate_requires_exact_membership_and_one_environment() {
+    let f = Fixture::new();
+    let head = f.head();
+    let dir = f.0.join(".git");
+    let one = dir.join("one.json");
+    let two = dir.join("two.json");
+    let receipt = serde_json::json!({"run":"trial","commit":head,"binary":"d".repeat(64),
+        "node":"v26","bun":"1.4.5","rustc":"1.100","part":"1/2","times":{"a.rs":1,"c.rs":2}});
+    fs::write(&one, receipt.to_string()).unwrap();
+    let verify = || {
+        f.cli(
+            "verify",
+            &[
+                &head,
+                "trial",
+                "2",
+                one.to_str().unwrap(),
+                two.to_str().unwrap(),
+            ],
+        )
+    };
+    let mut second = receipt.clone();
+    second["part"] = "2/2".into();
+    second["times"] = serde_json::json!({"b.rs":0.1});
+    fs::write(&two, second.to_string()).unwrap();
+    assert!(verify().status.success());
+    for (key, value) in [
+        ("times", serde_json::json!({})),
+        ("times", serde_json::json!({"a.rs":1})),
+        ("part", "1/2".into()),
+        ("run", "previous".into()),
+        ("commit", "stale".into()),
+        ("node", "v25".into()),
+        ("binary", "missing".into()),
+    ] {
+        let mut bad = second.clone();
+        bad[key] = value;
+        fs::write(&two, bad.to_string()).unwrap();
+        assert!(!verify().status.success(), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fleet_runs_all_hosts_and_rejects_a_failed_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let bin = f.0.join(".git/bin");
+    fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    fs::write(&ssh, r#"#!/bin/sh
+set -eu
+cat >/dev/null
+for arg; do
+  case "$arg" in
+    broken) exit 255 ;;
+    1/2) times='{"a.rs":1,"c.rs":1}' ;;
+    2/2) times='{"b.rs":1}' ;;
+  esac
+done
+printf '{"part":"%s","binary":"%064d","times":%s,"node":"26","bun":"1","rustc":"1"}' "$arg" 0 "$times"
+"#).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(f.0.join(".git/info/exclude"), "/target/\n").unwrap();
+    let fleet = |host: &str| {
+        Command::new(env!("CARGO_BIN_EXE_forge"))
+            .arg("fleet")
+            .arg(&f.0)
+            .args(["worker1", host])
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .output()
+            .unwrap()
+    };
+    let ok = fleet("worker2");
+    assert!(ok.status.success(), "{ok:?}");
+    for bad in ["broken", "worker1", "-oProxyCommand=false", "bad name"] {
+        assert!(!fleet(bad).status.success());
+    }
+}

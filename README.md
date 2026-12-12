@@ -1,44 +1,85 @@
 # Forge
 
-Forge distributes Rust.js compiler verification across developer machines.
-The first version plans corpus shards and runs one shard locally. Placement
-is manual. See [DESIGN.md](DESIGN.md) for the continuous verification engine.
+Forge runs Rust.js builds and checks from a laptop, coordinates a corpus sweep
+over SSH, and verifies parallel GitHub Actions receipts. The corpus scheduler
+ships with Rust.js itself so its public CI and local checks use the same code
+without a dependency on this private repository.
 
-## Try it
+## One machine
 
-Use Rust with edition 2024 support, Git and Bun. Each worker needs an exclusive,
-clean checkout of the same trusted Rust.js revision, with the pinned toolchain,
-Node, Bun and project dependencies provisioned as for the upstream corpus test.
-
-```sh
-cargo build --release
-./target/release/forge plan ../rust-js 9
-```
-
-The table lists the full commit, part and expected Rust case count. Copy the
-commit from the plan to each worker. For example, run the first row with:
+Install the [Rust.js development dependencies](https://github.com/rust-js-lang/rust-js/blob/main/DEVELOPMENT.md)
+in the sibling Rust.js checkout. Build Forge with a current stable Rust.
 
 ```sh
-./target/release/forge run ../rust-js "$COMMIT" 1/9
+cargo install --locked --path .
+forge build ../rust-js
+forge corpus ../rust-js
+forge corpus ../rust-js adapter_drops.rs
+forge check ../rust-js --limit=600
+forge suite ../rust-js
+forge mutations ../rust-js --limit=600
 ```
 
-Set COMMIT to the full Git object ID from the plan before running. Use the other rows on
-the other workers. Use the same denominator throughout. Rust.js owns case
-selection and extra first-part tests. Forge clears inherited BLESS and
-RUST_JS_* variables before setting RUST_JS_CASES and launching
-`bun test test/corpus.test.ts`. Use a clean environment. Ignored files,
-dependencies and toolchain versions are outside the Git checks.
+The corpus command accepts uncommitted edits. Work in one checkout per
+concurrent edit. It holds the upstream machine turn, builds once, and runs
+the selected cases in parallel with first-part controls. The other commands
+forward arguments to Cargo, check:fast, the full suite and the mutation runner.
+The existing Rust.js push check and Actions test matrix also schedule corpus
+parts through Forge. A corpus pass covers only the requested corpus scope.
 
-An exit status of zero covers only that invocation. There is no fleet-wide
-verdict yet. Keep running the normal upstream checks.
+## Several trusted Macs
 
-## Develop
+```sh
+forge fleet ../rust-js machine-01 machine-02 machine-03
+```
+
+Use a clean, trusted revision available from the public origin. Supply one
+SSH alias per machine. Each needs key-based login, Git, rustup, Bun and Node
+on its non-interactive PATH. Use matching toolchain versions. Each SSH session
+owns a dedicated clone under ~/.cache/rust-js-forge, installs locked packages,
+builds the compiler incrementally, and builds and compares the native programs
+assigned to that host. Compilers are built independently on Macs. No private
+GitHub token or listening service is needed. The lock directory prevents two
+sessions from changing the same clone. After an interrupted connection inspect
+the host before clearing a stale lock.
+
+The coordinator checks the full case membership of every receipt, revision,
+run ID, runtime versions and host compiler digests. Hosts are trusted. Reports
+are evidence from those hosts, not signed attestations. A failed SSH session
+fails the run. Rerun the whole command under a new ID. Receipts remain under
+target/forge in the coordinator's Rust.js checkout.
+
+## GitHub Actions
+
+The manual Forge workflow resolves rust-js-lang/rust-js main once and builds
+one debug compiler. Each Linux matrix job verifies its digest, builds native
+references for its cases, and runs the upstream comparisons. The final job
+requires every receipt. Start a new workflow run for a new revision.
+
+```sh
+gh workflow run forge.yml -f parts=4
+```
+
+To drive another CI system, use the same protocol. Pass a unique run ID and
+one clean checkout per worker. Quotes around COMMIT and RUN are essential.
+
+```sh
+forge plan ../rust-js 2
+forge worker ../rust-js "$COMMIT" "$RUN" 1/2 one.json
+forge worker ../rust-js "$COMMIT" "$RUN" 2/2 two.json
+forge verify ../rust-js "$COMMIT" "$RUN" 2 one.json two.json
+```
+
+Use FORGE_BINARY_SHA256 only when a trusted build job has installed the
+corresponding target/debug/rust-js binary on every worker. The older
+`forge run ROOT COMMIT I/N` runs a single Bun process without a receipt.
+
+## Development
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
-Tests create temporary Git repositories and run a small Bun fixture. They
-do not compile Rust.js or contact the fleet.
+See [design](DESIGN.md) and [industry comparison](COMPARISON.md).

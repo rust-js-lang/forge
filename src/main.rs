@@ -1,13 +1,14 @@
+mod corpus;
+mod fleet;
 use std::{
     env,
     error::Error,
-    fs,
     path::Path,
     process::{Command, ExitCode},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge plan ROOT PARTS | forge run ROOT COMMIT INDEX/PARTS";
+const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus} ROOT [ARGS...] | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -29,20 +30,6 @@ fn revision(root: &Path) -> Result<String> {
     git(root, &["rev-parse", "--verify", "HEAD"])
 }
 
-fn case_count(root: &Path) -> Result<usize> {
-    let mut count = 0;
-    for item in fs::read_dir(root.join("test/corpus"))? {
-        let item = item?;
-        if item.file_name().to_string_lossy().ends_with(".rs") {
-            if !item.file_type()?.is_file() {
-                return Err("expected regular corpus files".into());
-            }
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
 fn number(s: &str, max: usize) -> Result<usize> {
     let n = s.parse::<usize>()?;
     if n == 0 || n > max || n.to_string() != s {
@@ -54,10 +41,38 @@ fn number(s: &str, max: usize) -> Result<usize> {
 fn execute() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, path, hosts @ ..] if cmd == "fleet" => fleet::execute(Path::new(path), hosts)?,
+        [cmd, path, rest @ ..]
+            if matches!(cmd.as_str(), "check" | "build" | "suite" | "mutations") =>
+        {
+            let (program, prefix): (&str, &[&str]) = match cmd.as_str() {
+                "check" => ("bun", &["run", "check:fast"]),
+                "build" => ("cargo", &["build", "--locked"]),
+                "suite" => ("bun", &["run", "test"]),
+                _ => ("bun", &["scripts/mutations.ts"]),
+            };
+            let status = Command::new(program)
+                .current_dir(path)
+                .args(prefix)
+                .args(rest)
+                .status()?;
+            if !status.success() {
+                return Err(format!("{cmd} failed: {status}").into());
+            }
+        }
+
+        [cmd, path, rest @ ..] if cmd == "corpus" || cmd == "worker" => {
+            let mut call = vec![cmd.clone()];
+            call.extend_from_slice(rest);
+            corpus::run(Path::new(path), &call)?;
+        }
+        [cmd, path, commit, id, total, files @ ..] if cmd == "verify" => {
+            corpus::verify(Path::new(path), commit, id, total, files)?
+        }
         [cmd, path, total] if cmd == "plan" => {
             let root = Path::new(path);
             let commit = revision(root)?;
-            let count = case_count(root)?;
+            let count = corpus::size(root)?;
             let parts = number(total, count)?;
             println!("commit\tpart\tcases");
             for i in 1..=parts {
@@ -71,7 +86,7 @@ fn execute() -> Result<()> {
                 return Err("worker HEAD differs from plan".into());
             }
             let (index, total) = part.split_once('/').ok_or(USAGE)?;
-            let parts = number(total, case_count(root)?)?;
+            let parts = number(total, corpus::size(root)?)?;
             number(index, parts)?;
             let mut test = Command::new("bun");
             for (key, _) in env::vars_os() {
