@@ -218,3 +218,76 @@ printf '{"part":"%s","binary":"%064d","times":%s,"node":"26","bun":"1","rustc":"
         assert!(!fleet(bad).status.success());
     }
 }
+
+#[test]
+fn watch_tracks_content_deletion_and_untracked_files_but_ignores_builds() {
+    let f = Fixture::new();
+    let input = || {
+        let output = f.cli("inputs", &[]);
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let base = input();
+    fs::write(f.0.join(".git/info/exclude"), "/target/\n").unwrap();
+    fs::create_dir(f.0.join("target")).unwrap();
+    fs::write(f.0.join("target/compiler"), "a").unwrap();
+    assert_eq!(base, input());
+    let path = f.0.join("test/corpus/a.rs");
+    fs::write(&path, "ab").unwrap();
+    let changed = input();
+    assert_ne!(changed, base);
+    fs::write(&path, "cd").unwrap();
+    assert_ne!(changed, input());
+    fs::write(&path, "ab").unwrap();
+    assert_eq!(changed, input());
+    fs::remove_file(&path).unwrap();
+    assert_ne!(changed, input());
+    fs::write(&path, "").unwrap();
+    assert_eq!(base, input());
+    fs::write(f.0.join("test/corpus/new.rs"), "").unwrap();
+    assert_ne!(base, input());
+}
+
+#[test]
+fn watch_rechecks_an_edit_made_during_a_run() {
+    use std::{process::Stdio, thread::sleep, time::Duration};
+    let f = Fixture::new();
+    fs::create_dir(f.0.join("scripts")).unwrap();
+    fs::create_dir(f.0.join("target")).unwrap();
+    fs::write(f.0.join(".git/info/exclude"), "/target/\n").unwrap();
+    fs::write(
+        f.0.join("scripts/forgeRun.ts"),
+        r#"
+import { existsSync } from "node:fs";
+if (!existsSync("target/first")) {
+  await Bun.write("target/first","1");
+  await Bun.write("test/corpus/a.rs","new source");
+} else {
+  await Bun.write("target/second","2");
+}
+await Bun.write(process.argv[3],"{}");
+"#,
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_forge"))
+        .arg("watch")
+        .arg(&f.0)
+        .arg("a.rs")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if f.0.join("target/second").exists() {
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    sleep(Duration::from_millis(250));
+    let _ = child.kill();
+    let result = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        log.contains("superseded") && log.contains("passed"),
+        "{log}"
+    );
+}

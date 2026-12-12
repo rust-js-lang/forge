@@ -1,5 +1,6 @@
 mod corpus;
 mod fleet;
+mod watch;
 use std::{
     env,
     error::Error,
@@ -8,7 +9,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus} ROOT [ARGS...] | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -41,6 +42,8 @@ fn number(s: &str, max: usize) -> Result<usize> {
 fn execute() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, path, cases @ ..] if cmd == "watch" => watch::watch(Path::new(path), cases)?,
+        [cmd, path] if cmd == "inputs" => println!("{}", watch::inputs(Path::new(path))?),
         [cmd, path, hosts @ ..] if cmd == "fleet" => fleet::execute(Path::new(path), hosts)?,
         [cmd, path, rest @ ..]
             if matches!(cmd.as_str(), "check" | "build" | "suite" | "mutations") =>

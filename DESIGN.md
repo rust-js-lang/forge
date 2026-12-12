@@ -17,6 +17,15 @@ The CLI forwards build, check, suite and mutation commands to the existing
 tools. Cargo still schedules an individual compiler build. Distributed work
 consists of independent native builds, compiler invocations and tests.
 
+## Continuous local feedback
+
+`forge watch` checks the initial edit and coalesces subsequent saves. Its
+SHA-256 input ID covers HEAD and the names, modes and contents of dirty or
+untracked files reported by Git. Ignored artifacts stay outside that ID.
+Two matching observations start a check. A different ID at completion
+supersedes the result and queues the latest edit. This is local feedback,
+not an immutable snapshot. Named cases restrict the watch to the corpus.
+
 ## Scheduling and evidence
 
 1. Sort the selected names and deal them round-robin across hosts. Hold the

@@ -15,6 +15,7 @@ cargo install --locked --path .
 forge build ../rust-js
 forge corpus ../rust-js
 forge corpus ../rust-js adapter_drops.rs
+forge watch ../rust-js adapter_drops.rs
 forge check ../rust-js --limit=600
 forge suite ../rust-js
 forge mutations ../rust-js --limit=600
@@ -26,6 +27,12 @@ the selected cases in parallel with first-part controls. The other commands
 forward arguments to Cargo, check:fast, the full suite and the mutation runner.
 The existing Rust.js push check and Actions test matrix also schedule corpus
 parts through Forge. A corpus pass covers only the requested corpus scope.
+
+Run `forge watch ../rust-js` for automatic selected checks. Add case filenames
+for a tighter corpus loop. The watcher samples Git changes every 600 ms while
+idle and runs one foreground check at a time. Stop with Ctrl-C. Use
+`forge inputs ../rust-js` to inspect the current input ID. Changes to ignored
+dependencies, toolchains and environment variables require restarting the watch.
 
 ## Several trusted Macs
 
