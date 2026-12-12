@@ -12,7 +12,7 @@ fn runs(root: &Path) -> PathBuf {
     root.join("target/forge/runs")
 }
 fn save(path: &Path, data: &Value) -> Result<()> {
-    let tmp = path.with_extension("tmp");
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, serde_json::to_vec(data)?)?;
     fs::rename(tmp, path)?;
     Ok(())
@@ -185,7 +185,9 @@ fn totals(row: &Value) -> Value {
     if verified > 0 {
         totals["verified_cases"] = verified.into()
     }
-    if jobs > 0 {
+    if jobs > 0 && jobs == missing {
+        totals["bun"] = json!({"jobs_without_counts":missing,"jobs":jobs});
+    } else if jobs > 0 {
         totals["bun"] = json!({"ran":passed.saturating_add(failed),"passed":passed,"failed":failed,"skipped":skipped,"jobs_without_counts":missing,"jobs":jobs});
     }
     totals
@@ -194,6 +196,10 @@ fn totals(row: &Value) -> Value {
 fn render(row: &Value) -> String {
     use std::fmt::Write;
     let mut out = header(row) + "\n";
+    if row["command"] == "ci" {
+        let _ = writeln!(out, "{}  {}", label(&row["url"]), row["states"]);
+        out.push_str("Completed job spans only. Bun counts cover the test shards.\n");
+    }
     let workers = items(&row["workers"]);
     let rows = participants(row);
     let mut cases = Vec::new();
@@ -286,7 +292,13 @@ fn render(row: &Value) -> String {
     }
     let t = totals(row);
     let bun = &t["bun"];
-    if bun.is_object() {
+    if bun.is_object() && bun["ran"].is_null() {
+        let _ = writeln!(
+            out,
+            "Bun  unknown outcomes, {} jobs without counts",
+            bun["jobs_without_counts"]
+        );
+    } else if bun.is_object() {
         let _ = writeln!(
             out,
             "Bun  {} ran ({} passed, {} failed), {} skipped registrations, {} jobs without counts",
@@ -485,6 +497,37 @@ pub fn status(root: &Path) -> Result<()> {
     }
     if open == 0 {
         println!("No open Forge records or pending corpus directories");
+    }
+    Ok(())
+}
+
+pub fn ci(root: &Path, args: &[String]) -> Result<()> {
+    if let Some(id) = args.first() {
+        super::number(id, usize::MAX)?;
+    }
+    let output = Command::new("bun")
+        .current_dir(root)
+        .args(["-e", include_str!("ci.js")])
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !output.status.success() {
+        return Err("could not read Rust.js CI".into());
+    }
+    let mut row: Value = serde_json::from_slice(&output.stdout)?;
+    row["totals"] = totals(&row);
+    print!("{}", render(&row));
+    let id = label(&row["id"]);
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("invalid CI identity".into());
+    }
+    if matches!(
+        label(&row["status"]),
+        "passed" | "failed" | "cancelled" | "timed_out"
+    ) {
+        let dir = runs(root);
+        fs::create_dir_all(&dir)?;
+        save(&dir.join(format!("{id}.json")), &row)?;
     }
     Ok(())
 }

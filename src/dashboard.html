@@ -90,13 +90,13 @@ function draw(){
  $("heading").className=row.status==="passed"?"passed":row.status==="failed"?"failed":"";
  $("info").textContent="Revision "+(row.commit?.slice(0,12)||"unknown")+"   /   Run "+row.id;
  $("metrics").replaceChildren();
- metric(row.command==="verify"?"Verification time":"Wall time",time(row.seconds),workers.length+" worker"+(workers.length===1?"":"s"));
+ metric(row.command==="verify"?"Verification time":"Wall time",time(row.seconds),row.command==="ci"?"Actions workflow":workers.length+" worker"+(workers.length===1?"":"s"));
  if(row.command==="build"){
   metric("Cargo artifacts",num(prof.artifacts),"Including dependencies");
   metric("Rebuilt",num(prof.artifacts-prof.fresh),"Compiler outputs");
   metric("Fresh",num(prof.fresh),"Reused by Cargo");
  }else{
-  metric("Bun tests run",num(bun?.ran),bun?num(bun.passed)+" passed · "+num(bun.failed)+" failed":"No counts reported",bun?.failed?"failed":"");
+  metric("Bun tests run",num(bun?.ran),bun?.ran!=null?num(bun.passed)+" passed · "+num(bun.failed)+" failed":"No counts reported",bun?.failed?"failed":"");
   metric("Skipped",num(bun?.skipped),bun?num(bun.jobs_without_counts)+" jobs missing counts":"Registrations");
   metric("Verified cases",num(row.totals?.verified_cases),prof.available!=null?num(prof.available)+" in corpus":"Corpus programs");
  }

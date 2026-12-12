@@ -62,7 +62,9 @@ relative to each worker’s pool time. The coordinator measures wall time.
 
 A direct Bun suite or fast check writes one completed record. The CLI owns
 the record when it launches the run. Actions receives a step summary.
-The offline dashboard, text reports and traces read the same local history.
+The CLI can import Rust.js Check job spans and test-shard JUnit counts
+without starting a workflow. The dashboard, text reports and traces share
+the local history. Imported counts convey no additional coverage guarantee.
 
 The Rust.js v5 compile cache checks output bytes before reuse and counts
 hits, misses, bypasses and damage. Code that reads excluded scheduling

@@ -416,3 +416,60 @@ fn dashboard_is_offline_and_does_not_interpret_job_names_as_html() {
     assert!(!html.contains("https://"));
     assert!(!html.contains("innerHTML"));
 }
+
+#[cfg(unix)]
+#[test]
+fn ci_import_reads_a_check_without_dispatching_or_double_counting() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let bin = f.0.join(".git/bin");
+    fs::create_dir(&bin).unwrap();
+    let gh = bin.join("gh");
+    fs::write(&gh,r#"#!/bin/sh
+set -eu
+test "$1" = run
+case "$2" in
+  list) echo '[{"databaseId":42}]' ;;
+  view)
+    test "$3" = 42
+    printf '{"attempt":%s,"databaseId":42,"workflowName":"Check","status":"completed","conclusion":"failure","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:20Z","jobs":[{"name":"test (1/1)","status":"completed","conclusion":"failure","startedAt":"2026-01-01T00:00:01Z","completedAt":"2026-01-01T00:00:19Z"}]}' "$ATTEMPT" ;;
+  download)
+    test "$5" = junit-1
+    mkdir -p "$7"
+    echo '<testsuites tests="15" failures="1" skipped="2"></testsuites>' > "$7/a.xml" ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    for attempt in [1, 1, 2] {
+        let result = Command::new(env!("CARGO_BIN_EXE_forge"))
+            .arg("ci")
+            .arg(&f.0)
+            .env("ATTEMPT", attempt.to_string())
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let row: serde_json::Value = serde_json::from_slice(&f.cli("json", &[]).stdout).unwrap();
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["seconds"], 20);
+        assert_eq!(row["profile"]["spans"][0]["seconds"], 18);
+        let counts = &row["totals"]["bun"];
+        assert_eq!(counts["jobs_without_counts"], attempt - 1);
+        if attempt == 2 {
+            assert!(counts["ran"].is_null());
+        }
+        if attempt == 1 {
+            assert_eq!(counts["ran"], 13);
+            assert_eq!(counts["failed"], 1);
+        }
+    }
+    assert_eq!(
+        fs::read_dir(f.0.join("target/forge/runs")).unwrap().count(),
+        2
+    );
+    assert!(!f.cli("ci", &["--help"]).status.success());
+}

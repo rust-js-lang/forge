@@ -39,6 +39,7 @@ dependencies, toolchains and environment variables require restarting the watch.
 ```sh
 forge inventory ../rust-js
 forge status ../rust-js
+forge ci ../rust-js
 forge history ../rust-js
 forge dashboard ../rust-js
 forge report ../rust-js
@@ -46,6 +47,14 @@ forge json ../rust-js
 forge compare ../rust-js OLD_ID NEW_ID
 forge trace ../rust-js RUN_ID > /tmp/forge-trace.json
 ```
+
+`forge ci ROOT [RUN_ID]` uses authenticated `gh` and Bun to read the
+Rust.js Check workflow. It defaults to the latest main run. Active runs
+show job states and finished jobs. Finished runs enter history with their
+GitHub elapsed time, including queue time. Bun counts cover numbered test
+shards only. Other jobs still appear on the timeline. A missing artifact
+or a rerun with ambiguous artifacts leaves counts unknown. This read-only
+operation never starts a workflow or changes a verdict.
 
 Open the path printed by `forge dashboard` to inspect the last 30 runs
 offline. Switch runs, filter by worker or job, and sort the timeline. Run
