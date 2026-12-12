@@ -44,12 +44,13 @@ not an immutable snapshot. Named cases restrict the watch to the corpus.
 
 ## Performance and monitoring
 
-Cargo metadata describes workspace targets. Cargo build events distinguish
+Inventory counts local files, cases and Cargo targets. A nightly report adds
+observed test names at its own revision. Cargo build events distinguish
 fresh and rebuilt artifacts. Run records under `target/forge/runs` capture
 elapsed time, outcomes and available phase timings. Status reads open
-records and pending corpus directories. Bun counts include
-controls. Verified corpus counts cover only assigned case names. Job spans
-are relative to each worker. Summing parallel spans overstates wall time.
+records and pending corpus directories. Bun counts include controls. Verified
+corpus counts cover assigned names. Summed job spans measure concurrency
+relative to each worker’s pool time. The coordinator measures wall time.
 
 The Rust.js v4 compile cache checks output bytes before reuse and counts
 hits, misses, bypasses and damage. Code that reads excluded scheduling

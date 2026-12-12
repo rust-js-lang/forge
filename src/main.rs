@@ -1,5 +1,6 @@
 mod corpus;
 mod fleet;
+mod inventory;
 mod monitor;
 mod watch;
 use std::{
@@ -10,7 +11,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -49,7 +50,7 @@ fn execute() -> Result<()> {
                 return monitor::inspect(root, cmd, rest);
             }
             "status" if rest.is_empty() => return monitor::status(root),
-            "inventory" if rest.is_empty() => return monitor::inventory(root),
+            "inventory" if rest.len() <= 1 => return inventory::show(root, rest.first()),
             "build" | "check" | "suite" | "mutations" | "worker" | "corpus" | "verify"
             | "fleet" => {
                 return monitor::track(root, cmd, |profile, row| execute_args(&args, profile, row));

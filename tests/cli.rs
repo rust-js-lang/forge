@@ -323,6 +323,9 @@ spans:[{part:"first",start:0.5,seconds:1.25,bun:true,counts:{passed:15,failed:0,
         let trace: serde_json::Value = serde_json::from_slice(&f.cli("trace", &[]).stdout).unwrap();
         assert_eq!(trace["traceEvents"][1]["dur"], 1250000.);
         let row: serde_json::Value = serde_json::from_slice(&f.cli("json", &[]).stdout).unwrap();
+        assert_eq!(row["totals"]["bun"]["ran"], 15);
+        assert_eq!(row["totals"]["bun"]["jobs_without_counts"], 1);
+        assert_eq!(row["totals"]["verified_cases"], 1);
         row["id"].as_str().unwrap().to_string()
     };
     let a = run("a.rs");
@@ -362,6 +365,18 @@ fn inventory_distinguishes_targets_from_build_events() {
     let inv: serde_json::Value = serde_json::from_slice(&f.cli("inventory", &[]).stdout).unwrap();
     assert_eq!(inv["workspace_targets"], 1);
     assert_eq!(inv["corpus_cases"], 3);
+    let path = f.0.join("nightly.json");
+    fs::write(&path,serde_json::json!({"run":"37","commit":"a".repeat(40),"tests":[{"file":"a","name":"one"},{"file":"a","name":"one"},{"file":"b","name":"one"}]}).to_string()).unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&f.cli("inventory", &[path.to_str().unwrap()]).stdout).unwrap();
+    assert_eq!(report["nightly"]["same_head"], false);
+    assert_eq!(report["nightly"]["distinct_file_name_pairs"], 2);
+    fs::write(&path, "{}").unwrap();
+    assert!(
+        !f.cli("inventory", &[path.to_str().unwrap()])
+            .status
+            .success()
+    );
     for fresh in [0, 1] {
         let result = f.cli("build", &["--offline"]);
         assert!(result.status.success(), "{result:?}");

@@ -53,6 +53,21 @@ Rust.js registers tests dynamically. Read executed tests from a run.
 Nightly files are included in inventory. Skipped registrations can include
 controls repeated by shards. Cargo artifact counts include dependencies.
 
+Pass the nightly `test-times.json` as a second inventory argument to count
+distinct file and test name pairs at its revision. Forge also reads
+`target/test-times/test-times.json` when present. Names can include skips.
+Repeated names within a file count once. `same_head` compares commits only.
+
+```sh
+gh run download RUN_ID -R rust-js-lang/rust-js -n test-times -D ../rust-js/target/test-times
+forge inventory ../rust-js
+```
+
+JSON records expose `totals.bun` and `totals.verified_cases` when measured.
+Average concurrency divides summed job spans by elapsed pool time on each
+worker. Waiting jobs count as active, so use CPU and lock fields in check
+spans to diagnose contention. Cache maintenance is inside corpus test time.
+
 History lists the latest 30 invocations, newest first. Report, JSON and trace
 default to the latest ID. The files live under target/forge/runs. Open traces
 in Perfetto. Each host has its own time origin. For build durations by crate,

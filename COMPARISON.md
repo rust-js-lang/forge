@@ -1,6 +1,28 @@
 # Forge versus industry alternatives for Rust.js
 
-**Use a GitHub Actions matrix as the first distributed baseline. Keep building Forge where it can produce better evidence or faster feedback.** The first capability worth owning is a record of which corpus cases actually ran for a specific compiler build. Scheduling nine commands is already widely available.
+## Current assessment
+
+The original scorecard below is a baseline at 28a17be. The second review
+covers [Forge a6b24c5](https://github.com/rust-js-lang/forge/tree/a6b24c5)
+with the matching local Rust.js runner. These are engineering estimates of
+fit. The physical Macs still need an end-to-end trial.
+
+| Criterion | Original | Updated | Evidence and remaining work |
+|---|---:|---:|---|
+| Cargo and Bun semantics | 5 | 5 | Rust.js still runs the corpus and native comparisons. |
+| Mac dispatch | 1 | 3 | SSH fan-out and error propagation pass fixture tests. The fleet is offline. |
+| Duration and speed balancing | 1 | 3 | JUnit history balances within hosts. Cross-host assignment is fixed. |
+| Detect stale or incomplete results | 1 | 4 | The verifier checks exact membership, revision, run and toolchains. Workers are trusted. |
+| Share build outputs | 1 | 2 | The matrix pins one compiler digest. Mac builds stay local. |
+| Uncommitted edits | 1 | 4 | Local watch coalesces saves and detects superseded work. |
+| Diagnose failures | 1 | 3 | JSON runs, worker spans, counts and traces are available. Failed workers have limited telemetry. |
+| Distributed setup | 3 | 3 | Each worker requires SSH, matching tools and a clean clone. |
+| **Weighted fit** | **38/100** | **71/100** | Same weights as the original review. |
+
+A one-point lead over the highest-rated alternative is too small to establish
+a winner. See the [current architecture](DESIGN.md) and [decisions](adr/README.md).
+
+## Original review
 
 This review covers [Forge at 28a17be](https://github.com/rust-js-lang/forge/blob/28a17be/src/main.rs) and [Rust.js at 2c307256b](https://github.com/rust-js-lang/rust-js/blob/2c307256b/test/corpus.test.ts). The workload is one developer and several agents sharing nine heterogeneous Apple Silicon minis. Scores are engineering judgments about fit. No head-to-head speed or cost measurements are available.
 
@@ -8,7 +30,7 @@ This review covers [Forge at 28a17be](https://github.com/rust-js-lang/forge/blob
 
 A **5** means a direct fit, **4** needs configuration, **3** needs a bounded adapter, **2** requires substantial custom work, and **1** means absent in the evaluated setup. For adoption, 5 means least work to get distributed results. Each option gets credit for the Rust.js harness it can invoke. Generic infrastructure gets credit only at the granularity it actually sees.
 
-| Criterion | Weight | Forge today | Actions | Buildkite | Bazel + NativeLink | Bazel + BuildBuddy | Forge goal¹ |
+| Criterion | Weight | Forge at 28a17be | Actions | Buildkite | Bazel + NativeLink | Bazel + BuildBuddy | Forge goal¹ |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Keep existing Cargo + Bun corpus semantics | 20% | 5 | 5 | 5 | 2 | 2 | 5 |
 | Dispatch across the nine Macs | 15% | 1 | 4 | 4 | 5 | 5 | 5 |
@@ -20,11 +42,11 @@ A **5** means a direct fit, **4** needs configuration, **3** needs a bounded ada
 | Ease of adopting a distributed setup | 5% | 3 | 5 | 4 | 1 | 1 | 1 |
 | **Weighted fit out of 100** | **100%** | **38** | **66** | **67** | **66** | **70** | **—** |
 
-¹ The [design](DESIGN.md) column sets acceptance goals. It receives no overall score because those capabilities have yet to be demonstrated. Weighted fit is the sum of each percentage weight times its rating divided by five. A one-point change in harness compatibility moves the total by four points, the entire gap between Actions and BuildBuddy. Treat the leading options as close.
+¹ The goal column sets acceptance goals. It receives no overall score because those capabilities have yet to be demonstrated. Weighted fit is the sum of each percentage weight times its rating divided by five. A one-point change in harness compatibility moves the total by four points, the entire gap between Actions and BuildBuddy. Treat the leading options as close.
 
 ## What explains the ratings
 
-### Forge today
+### Forge at 28a17be
 
 The CLI delegates to the [upstream part selector](https://github.com/rust-js-lang/rust-js/blob/2c307256b/test/support.ts#L1093-L1108). At the reviewed revision, 3,228 files divide into six groups of 359 and three of 358. The first part also owns suite-wide checks. Equal counts can hide large differences in execution time.
 
@@ -58,7 +80,7 @@ These components solve narrower problems. Rating them as entire fleet coordinato
 | [cargo-nextest](https://www.nexte.st/docs/ci-features/archiving/) | Build Rust test binaries once and distribute archives | 4/5 | Useful for Cargo tests. The corpus runs through Bun and requires its own partitioning. |
 | [Rust.js test map](https://github.com/rust-js-lang/rust-js/blob/2c307256b/scripts/testMapEdges.ts) | Prioritize cases affected by a compiler edit | 5/5 | Use it for ordering. Missing edges must fall back to broader verification. |
 
-## What Forge should own next
+## Priorities at the original review
 
 1. **Prove coverage.** Emit the actual case names and outcomes from the harness. Bind each receipt to the plan, source tree, compiler binary, runtime versions, test modes and attempt. Reject missing, duplicate and stale parts. Verify the first-part checks separately. Test this by submitting nine successful receipts with one repeated and one missing.
 2. **Reduce the slowest worker's time.** Measure per-case duration and startup cost. Compare static parts with small named batches pulled by available workers. Keep the same required manifest. Preserve nondeterministic reruns and the native oracle rules.

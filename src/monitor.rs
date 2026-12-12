@@ -1,4 +1,4 @@
-use super::{Result, corpus, git};
+use super::{Result, git};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -44,6 +44,7 @@ pub fn track(
         }
         let _ = fs::remove_file(profile);
     }
+    row["totals"] = totals(&row);
     let summary = render(&row);
     eprint!("{summary}");
     if let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY")
@@ -59,45 +60,6 @@ pub fn track(
         eprintln!("Forge report unavailable: {e}");
     }
     result
-}
-
-pub fn inventory(root: &Path) -> Result<()> {
-    let out = Command::new("cargo")
-        .current_dir(root)
-        .args(["metadata", "--no-deps", "--locked", "--format-version=1"])
-        .output()?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
-    }
-    let meta: Value = serde_json::from_slice(&out.stdout)?;
-    let packages = meta["packages"].as_array().ok_or("missing packages")?;
-    let mut kinds = std::collections::BTreeMap::new();
-    for pkg in packages {
-        for target in items(&pkg["targets"]) {
-            *kinds
-                .entry(target["kind"][0].as_str().unwrap_or("other"))
-                .or_insert(0usize) += 1;
-        }
-    }
-    let reference = fs::read_to_string(root.join("test/rustc-inventory.txt"))
-        .ok()
-        .map(|s| {
-            s.lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .count()
-        });
-    let files = fs::read_dir(root.join("test"))?
-        .collect::<std::io::Result<Vec<_>>>()?
-        .iter()
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".test.ts"))
-        .count();
-    println!(
-        "{}",
-        serde_json::to_string_pretty(
-            &json!({"rustc_reference_tests":reference,"workspace_packages":packages.len(),"workspace_targets":kinds.values().sum::<usize>(),"by_kind":kinds,"bun_test_files":files,"corpus_cases":corpus::size(root)?})
-        )?
-    );
-    Ok(())
 }
 
 pub fn build(root: &Path, args: &[String], row: &mut Value) -> Result<()> {
@@ -177,16 +139,63 @@ fn header(row: &Value) -> String {
     )
 }
 
+fn participants(row: &Value) -> &[Value] {
+    let workers = items(&row["workers"]);
+    if workers.is_empty() {
+        std::slice::from_ref(row)
+    } else {
+        workers
+    }
+}
+
+// Wall time belongs to the coordinator. Aggregate only additive quantities.
+fn totals(row: &Value) -> Value {
+    let mut totals = Value::Null;
+    let mut passed = 0u64;
+    let mut failed = 0u64;
+    let mut skipped = 0u64;
+    let mut missing = 0;
+    let mut jobs = 0;
+    let mut verified = 0;
+    for worker in participants(row) {
+        if let Some(cases) = worker["times"].as_object() {
+            verified += cases.len();
+        } else if let Some(count) = worker["profile"]["verified"].as_u64() {
+            verified += count as usize;
+        }
+        for span in items(&worker["profile"]["spans"])
+            .iter()
+            .filter(|s| s["bun"] == true)
+        {
+            jobs += 1;
+            let c = &span["counts"];
+            if let (Some(p), Some(f), Some(s)) = (
+                c["passed"].as_u64(),
+                c["failed"].as_u64(),
+                c["skipped"].as_u64(),
+            ) {
+                passed = passed.saturating_add(p);
+                failed = failed.saturating_add(f);
+                skipped = skipped.saturating_add(s);
+            } else {
+                missing += 1;
+            }
+        }
+    }
+    if verified > 0 {
+        totals["verified_cases"] = verified.into()
+    }
+    if jobs > 0 {
+        totals["bun"] = json!({"ran":passed.saturating_add(failed),"passed":passed,"failed":failed,"skipped":skipped,"jobs_without_counts":missing,"jobs":jobs});
+    }
+    totals
+}
+
 fn render(row: &Value) -> String {
     use std::fmt::Write;
     let mut out = header(row) + "\n";
     let workers = items(&row["workers"]);
-    let rows: Vec<_> = if workers.is_empty() {
-        vec![row]
-    } else {
-        workers.iter().collect()
-    };
-    let mut totals = [0u64; 4];
+    let rows = participants(row);
     let mut cases = Vec::new();
     let mut jobs = Vec::new();
     for w in rows {
@@ -254,23 +263,34 @@ fn render(row: &Value) -> String {
                 number(&span["seconds"]),
                 format!("{who}/{}", label(&span["part"])),
             ));
-            if span["bun"] == true {
-                if span["counts"].is_object() {
-                    for (i, k) in ["passed", "failed", "skipped"].iter().enumerate() {
-                        totals[i] += n(&span["counts"][k]);
-                    }
-                } else {
-                    totals[3] += 1
-                }
+        }
+        let spans = items(&p["spans"]);
+        if !spans.is_empty() {
+            let busy: f64 = spans.iter().map(|s| number(&s["seconds"])).sum();
+            let end = spans
+                .iter()
+                .map(|s| number(&s["start"]) + number(&s["seconds"]))
+                .fold(0.0, f64::max);
+            let locks: f64 = spans.iter().map(|s| number(&s["locked"])).sum();
+            if end > 0. {
+                let _ = writeln!(
+                    out,
+                    "{who}  {:.2} concurrent jobs on average over {end:.3}s",
+                    busy / end
+                );
+            }
+            if locks > 0. {
+                let _ = writeln!(out, "Cargo lock wait  {locks:.3} job-seconds");
             }
         }
     }
-    if totals != [0; 4] {
-        let [pass, fail, skip, missing] = totals;
+    let t = totals(row);
+    let bun = &t["bun"];
+    if bun.is_object() {
         let _ = writeln!(
             out,
-            "Bun  {} ran ({pass} passed, {fail} failed), {skip} skipped registrations, {missing} jobs without counts",
-            pass + fail
+            "Bun  {} ran ({} passed, {} failed), {} skipped registrations, {} jobs without counts",
+            bun["ran"], bun["passed"], bun["failed"], bun["skipped"], bun["jobs_without_counts"]
         );
     }
     if !workers.is_empty() {
@@ -294,16 +314,7 @@ fn render(row: &Value) -> String {
 
 fn trace(row: &Value) -> Value {
     let mut events = vec![];
-    let workers = items(&row["workers"]);
-    let standalone = [row.clone()];
-    for (i, w) in (if workers.is_empty() {
-        &standalone[..]
-    } else {
-        workers
-    })
-    .iter()
-    .enumerate()
-    {
+    for (i, w) in participants(row).iter().enumerate() {
         let who = w["host"]
             .as_str()
             .or_else(|| w["part"].as_str())
