@@ -12,6 +12,8 @@ four records document decisions already in the implementation.
 | [0004](0004-cache.md) | 2026-12-12 | Verify cached outputs and bound concurrency |
 | [0005](0005-observability.md) | 2026-12-12 | Record measurements independently of verification |
 | [0006](0006-native-reports.md) | 2026-12-12 | Keep one run history for Bun and Forge |
+| [0007](0007-app-seed.md) | 2026-12-12 | Separate compile keys from app fixture directories |
+| [0008](0008-public-actions.md) | 2026-12-12 | Use separate public queues for fast checks and corpus runs |
 
 For a new decision, take the next number, give the date and status, and
 explain the context, choice, alternatives and consequences. Link it here

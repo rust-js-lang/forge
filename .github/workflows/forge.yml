@@ -2,6 +2,14 @@ name: Forge
 on:
   push:
     branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - '.cargo/**'
+      - 'build.rs'
+      - '.github/workflows/forge.yml'
   workflow_dispatch:
     inputs:
       parts:
@@ -13,27 +21,20 @@ on:
 permissions:
   contents: read
 
-jobs:
-  cli:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - run: rustup update stable --no-self-update
-      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+# Keep a running matrix and replace only its unstarted successor. Manual
+# measurements have a different group so they cannot displace pushes.
+concurrency:
+  group: forge-corpus-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
+jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
       digest: ${{ steps.pack.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
@@ -47,14 +48,30 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          PARTS: ${{ inputs.parts }}
+          PARTS: ${{ inputs.parts || '2' }}
         run: |
-          echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          case "$PARTS" in 2|4|9) ;; *) exit 1 ;; esac
+          commit=$(git -C source rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "count=$PARTS" >> "$GITHUB_OUTPUT"
+          echo "Forge \`$GITHUB_SHA\` · Rust.js \`$commit\` · $PARTS workers" >> "$GITHUB_STEP_SUMMARY"
           echo "matrix=$(jq -cn --argjson n "$PARTS" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"
       - run: rustup update stable --no-self-update && cargo build --locked
-      - run: target/debug/forge inventory source && target/debug/forge build source
+      - run: target/debug/forge inventory source
+      # Only trusted main builds populate this exact-revision cache. No
+      # partial restores, mutable targets, Cargo credentials or PR writes.
+      - id: compiler
+        uses: actions/cache@v6
+        with:
+          path: source/target/debug/rust-js
+          key: forge-compiler-v1-ubuntu24-${{ runner.arch }}-${{ steps.plan.outputs.commit }}
+      - if: steps.compiler.outputs.cache-hit != 'true'
+        run: target/debug/forge build source
+      - run: echo "Compiler cache hit · $HIT" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          HIT: ${{ steps.compiler.outputs.cache-hit || 'false' }}
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.compiler.outputs.cache-hit != 'true'
         with:
           name: build-profile
           path: |
@@ -69,10 +86,11 @@ jobs:
         with:
           name: tools
           path: tools.tgz
+          compression-level: 0
           retention-days: 1
   corpus:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -101,8 +119,16 @@ jobs:
           FORGE_BINARY_SHA256: ${{ needs.build.outputs.digest }}
           COMMIT: ${{ needs.build.outputs.commit }}
           PART: ${{ matrix.part }}
-          COUNT: ${{ inputs.parts }}
+          COUNT: ${{ needs.build.outputs.count }}
         run: target/debug/forge worker source "$COMMIT" "$GITHUB_RUN_ID" "$PART/$COUNT" "receipt-$PART.json"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: failed-worker-${{ matrix.part }}
+          path: |
+            source/target/forge/runs/*.json
+            source/target/junit/*.xml
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
           name: receipt-${{ matrix.part }}
@@ -111,7 +137,7 @@ jobs:
           retention-days: 7
   verify:
     needs: [build, corpus]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -130,7 +156,7 @@ jobs:
       - env:
           FORGE_BINARY_SHA256: ${{ needs.build.outputs.digest }}
           COMMIT: ${{ needs.build.outputs.commit }}
-          COUNT: ${{ inputs.parts }}
+          COUNT: ${{ needs.build.outputs.count }}
         run: |
           tar -xzf tools.tgz target/debug/forge
           target/debug/forge verify source "$COMMIT" "$GITHUB_RUN_ID" "$COUNT" receipt-*.json

@@ -1,0 +1,31 @@
+// Safety invariants for the two independent queues. GitHub validates the
+// complete workflow syntax on upload.
+#[test]
+fn public_workflows_preserve_active_work_and_use_standard_workers() {
+    let fast = include_str!("../.github/workflows/checks.yml");
+    let full = include_str!("../.github/workflows/forge.yml");
+    for file in [fast, full] {
+        assert!(file.contains("concurrency:\n  group:"));
+        assert!(file.contains("cancel-in-progress: false"));
+        assert!(!file.contains("cancel-in-progress: true"));
+        assert!(file.contains("permissions:\n  contents: read"));
+        assert!(!file.contains("pull_request_target"));
+        let labels: Vec<_> = file
+            .lines()
+            .map(str::trim)
+            .filter_map(|l| l.strip_prefix("runs-on: "))
+            .collect();
+        assert!(!labels.is_empty() && labels.iter().all(|s| *s == "ubuntu-24.04"));
+    }
+    assert!(fast.contains("  pull_request:"));
+    assert!(fast.contains("forge-checks-${{ github.ref }}"));
+    assert!(full.contains("forge-corpus-${{ github.event_name }}-${{ github.ref }}"));
+    assert!(full.contains("inputs.parts || '2'"));
+    assert_eq!(
+        full.matches("COUNT: ${{ needs.build.outputs.count }}")
+            .count(),
+        2
+    );
+    assert!(full.contains("fail-fast: false"));
+    assert!(!full.contains("pull_request:"));
+}

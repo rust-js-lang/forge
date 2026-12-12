@@ -1,7 +1,7 @@
 # Working on Forge
 
 Rust.js is the primary workload. Keep its existing verification semantics
-and its public checks usable independently of the private CLI.
+and its public checks usable independently of the Forge CLI.
 
 ## Architecture documentation
 

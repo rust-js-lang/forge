@@ -10,12 +10,20 @@ Forge CLI coordinates trusted machines and checks their combined evidence.
 |---|---|---|
 | `forge corpus` | Build once in the working tree, then run the selected corpus cases across local cores. | The requested names passed on this machine. Uncommitted edits are allowed. |
 | `forge fleet` | Run one job per SSH alias at a clean published revision. Each Mac keeps a dedicated checkout and builds its compiler and native references locally. | The coordinator verified all parts of the full corpus. |
-| Forge Actions matrix | Resolve Rust.js main once, build a Linux debug compiler once and pass its SHA-256 to the parallel workers and final verifier. | All parts used that binary and covered the corpus. |
-| Rust.js checks | The in-tree scheduler serves `check:fast` and `scripts/test.ts`, including the existing parallel Actions jobs. No private repo access is needed. | Each runner validates its own assigned cases. The upstream workflow owns the complete check. |
+| Forge Actions matrix | Resolve Rust.js main once, restore the exact revision’s Linux compiler or build once and pass its SHA-256 to the parallel workers and final verifier. | All parts used that binary and covered the corpus. |
+| Rust.js checks | The in-tree scheduler serves `check:fast` and `scripts/test.ts`, including the existing parallel Actions jobs. | Each runner validates its own assigned cases. The upstream workflow owns the complete check. |
 
 The CLI forwards build, check, suite and mutation commands to the existing
 tools. Cargo still schedules an individual compiler build. Distributed work
 consists of independent native builds, compiler invocations and tests.
+
+## Public CI
+
+Fast CLI checks run on main pushes and pull requests. Runtime, build and
+integration changes on main also trigger a two-worker corpus matrix. Each
+queue finishes the active run and keeps the newest pending head. Manual
+runs have a separate queue. Standard Ubuntu runners use read-only repository
+permissions and never connect to the Macs.
 
 ## Continuous local feedback
 
@@ -56,7 +64,7 @@ A direct Bun suite or fast check writes one completed record. The CLI owns
 the record when it launches the run. Actions receives a step summary.
 The offline dashboard, text reports and traces read the same local history.
 
-The Rust.js v4 compile cache checks output bytes before reuse and counts
+The Rust.js v5 compile cache checks output bytes before reuse and counts
 hits, misses, bypasses and damage. Code that reads excluded scheduling
 variables bypasses reuse. Mutable caches stay local.
 

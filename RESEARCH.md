@@ -19,6 +19,16 @@ The [0xtlt store](https://github.com/0xtlt/forge/blob/ef93684d34c9cb1ffb52258dbc
 
 Blaze's [last-answer model](https://github.com/indexable-inc/blaze/blob/348e522b2e50975c680d04c79da12a027c12cb7c/crates/blaze-engine/src/last.rs#L1-L23) can stop propagation when output bytes stay equal. The equivalent boundary already exists in Rust.js in test/verified-runs.ts. Rerun the changed compiler, then reuse an eligible comparison only when generated JS, the native observation, runtime inputs and harness still agree. Never treat a coverage trace as proof that a compiler edit cannot affect another program.
 
+## Observed cache behavior on the development Mac
+
+The fast check at Rust.js 97b005dc3 verified 3,228 cases and reported
+9,420 eligible misses, zero hits and 121 bypasses. Its app fixture path
+contains the process ID. Changing only this path reproduced a second
+compile. In a focused v5 replay of 16 cases with changed fixture paths and
+job allocations, the first run had 15 hits and 49 misses. The second had
+63 hits, one miss and eight bypasses. Both ran 30 tests including controls.
+This is evidence of reuse in the sample. It does not measure a fleet speedup.
+
 ## Experiments to run next
 
 Measure the per-host cost of native compilation, JS compilation and JS execution independently. Share immutable compiler artifacts between compatible machines only after checking the toolchain and library closure. Test changing a fixture and restoring its bytes, warming one branch and requesting a sibling, killing a worker and corrupting a cache entry mid-run. Compare against a clean compiler for every scenario.

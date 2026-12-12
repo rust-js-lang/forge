@@ -3,7 +3,7 @@
 Forge runs Rust.js builds and checks from a laptop, coordinates a corpus sweep
 over SSH, and verifies parallel GitHub Actions receipts. The corpus scheduler
 ships with Rust.js itself so its public CI and local checks use the same code
-without a dependency on this private repository.
+without a dependency on the Forge CLI.
 
 ## One machine
 
@@ -108,12 +108,31 @@ target/forge in the coordinator's Rust.js checkout.
 
 ## GitHub Actions
 
-The manual Forge workflow resolves rust-js-lang/rust-js main once and builds
-one debug compiler. Each Linux matrix job verifies its digest, builds native
-references for its cases, and runs the upstream comparisons. The final job
-requires every receipt. Start a new workflow run for a new revision.
+Forge uses standard GitHub-hosted Ubuntu runners with read-only repository
+permissions. [GitHub covers standard runner compute on public repositories](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+Artifact and cache storage have separate limits.
+
+| Event | Work |
+|---|---|
+| Main push or pull request | Formatting, Clippy, CLI tests and documentation checks |
+| Main change to runtime, build inputs or the corpus workflow | Also run two corpus workers in a separate queue |
+| Manual dispatch | Run a separate matrix with 2, 4 or 9 workers |
+
+Push normally. No local command waits for Actions. Each queue finishes its
+current run and keeps only the newest waiting revision. Replaced pending
+commits have no individual verdict. A later push can contain their changes.
+The [concurrency rule](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+applies separately to each ref and workflow. Dispatches have their own group.
+
+The integration resolves Rust.js main once and caches its debug compiler
+by exact commit and runner platform. Every worker checks the shared SHA-256,
+builds native references for its own cases, and reports results. The final
+job verifies the receipts and uploads a dashboard in `verified-profile`.
+Use the fast checks for quick feedback and let a full run finish.
 
 ```sh
+gh run list --workflow checks.yml
+gh run list --workflow forge.yml
 gh workflow run forge.yml -f parts=4
 ```
 
