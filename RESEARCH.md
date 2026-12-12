@@ -64,6 +64,23 @@ tests, reported 604 skipped registrations and verified 3,228 cases. Its
 v5 store was cold. The fast check and focused corpus runner have different
 environments and did not share compiler entries in this sample.
 
+## Clean MacBook suites at Rust.js a2ccd87cb
+
+On 2026-12-12 the 14-core MacBook ran each command once, sequentially,
+in separate clones with empty `target/` and `.cache/` directories. Timing
+started after `bun install --frozen-lockfile`. The toolchain, browsers and
+dependency downloads were already available. Elapsed time includes setup.
+
+| Command | Files | Passed | Build | Tests | Elapsed |
+|---|---:|---:|---:|---:|---:|
+| `forge suite .` | 476 | 8,496 | 62.650 s | 555.592 s | 619.406 s |
+| `forge suite . --nightly` | 509 | 9,798 | 57.133 s | 765.384 s | 823.694 s |
+
+Both runs verified 3,228 corpus cases and reported zero failures, 800
+skipped registrations and zero hits across 9,420 eligible JS compiles.
+The expanded suite includes the 33 nightly-only files. Separate mutation
+campaigns and external compatibility jobs are outside these timings.
+
 ## Experiments to run next
 
 Measure the per-host cost of native compilation, JS compilation and JS execution independently. Share immutable compiler artifacts between compatible machines only after checking the toolchain and library closure. Test changing a fixture and restoring its bytes, warming one branch and requesting a sibling, killing a worker and corrupting a cache entry mid-run. Compare against a clean compiler for every scenario.
