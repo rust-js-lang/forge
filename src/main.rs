@@ -1,5 +1,6 @@
 mod corpus;
 mod fleet;
+mod monitor;
 mod watch;
 use std::{
     env,
@@ -9,7 +10,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -41,16 +42,36 @@ fn number(s: &str, max: usize) -> Result<usize> {
 
 fn execute() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    match args.as_slice() {
+    if let [cmd, path, rest @ ..] = args.as_slice() {
+        let root = Path::new(path);
+        match cmd.as_str() {
+            "history" | "report" | "compare" | "trace" | "json" => {
+                return monitor::inspect(root, cmd, rest);
+            }
+            "status" if rest.is_empty() => return monitor::status(root),
+            "inventory" if rest.is_empty() => return monitor::inventory(root),
+            "build" | "check" | "suite" | "mutations" | "worker" | "corpus" | "verify"
+            | "fleet" => {
+                return monitor::track(root, cmd, |profile, row| execute_args(&args, profile, row));
+            }
+            _ => (),
+        }
+    }
+    execute_args(&args, Path::new(""), &mut serde_json::Value::Null)
+}
+fn execute_args(args: &[String], profile: &Path, row: &mut serde_json::Value) -> Result<()> {
+    match args {
         [cmd, path, cases @ ..] if cmd == "watch" => watch::watch(Path::new(path), cases)?,
         [cmd, path] if cmd == "inputs" => println!("{}", watch::inputs(Path::new(path))?),
-        [cmd, path, hosts @ ..] if cmd == "fleet" => fleet::execute(Path::new(path), hosts)?,
+        [cmd, path, hosts @ ..] if cmd == "fleet" => fleet::execute(Path::new(path), hosts, row)?,
         [cmd, path, rest @ ..]
             if matches!(cmd.as_str(), "check" | "build" | "suite" | "mutations") =>
         {
+            if cmd == "build" {
+                return monitor::build(Path::new(path), rest, row);
+            }
             let (program, prefix): (&str, &[&str]) = match cmd.as_str() {
                 "check" => ("bun", &["run", "check:fast"]),
-                "build" => ("cargo", &["build", "--locked"]),
                 "suite" => ("bun", &["run", "test"]),
                 _ => ("bun", &["scripts/mutations.ts"]),
             };
@@ -58,6 +79,9 @@ fn execute() -> Result<()> {
                 .current_dir(path)
                 .args(prefix)
                 .args(rest)
+                .args(
+                    (cmd != "mutations").then(|| format!("--forge-profile={}", profile.display())),
+                )
                 .status()?;
             if !status.success() {
                 return Err(format!("{cmd} failed: {status}").into());
@@ -67,10 +91,10 @@ fn execute() -> Result<()> {
         [cmd, path, rest @ ..] if cmd == "corpus" || cmd == "worker" => {
             let mut call = vec![cmd.clone()];
             call.extend_from_slice(rest);
-            corpus::run(Path::new(path), &call)?;
+            corpus::run(Path::new(path), &call, row)?;
         }
         [cmd, path, commit, id, total, files @ ..] if cmd == "verify" => {
-            corpus::verify(Path::new(path), commit, id, total, files)?
+            corpus::verify(Path::new(path), commit, id, total, files, row)?
         }
         [cmd, path, total] if cmd == "plan" => {
             let root = Path::new(path);

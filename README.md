@@ -34,6 +34,34 @@ idle and runs one foreground check at a time. Stop with Ctrl-C. Use
 `forge inputs ../rust-js` to inspect the current input ID. Changes to ignored
 dependencies, toolchains and environment variables require restarting the watch.
 
+## Investigate performance
+
+```sh
+forge inventory ../rust-js
+forge status ../rust-js
+forge history ../rust-js
+forge report ../rust-js
+forge json ../rust-js
+forge compare ../rust-js OLD_ID NEW_ID
+forge trace ../rust-js RUN_ID > /tmp/forge-trace.json
+```
+
+Inventory counts Cargo workspace targets, top-level Bun test files and corpus
+cases alongside the separate rustc reference inventory. Status shows open
+records and closed corpus reports. Interrupted directories may remain.
+Rust.js registers tests dynamically. Read executed tests from a run.
+Nightly files are included in inventory. Skipped registrations can include
+controls repeated by shards. Cargo artifact counts include dependencies.
+
+History lists the latest 30 invocations, newest first. Report, JSON and trace
+default to the latest ID. The files live under target/forge/runs. Open traces
+in Perfetto. Each host has its own time origin. For build durations by crate,
+open Cargo's target/cargo-timings/cargo-timing.html after `forge build`.
+Artifact events mark completion. Compare equivalent selections, command
+arguments, machines and cache states. A missing count means unknown. An open
+record can outlive an interrupted process. Mutation runs record wall time and
+status, with the detailed phase breakdown in the native console output.
+
 ## Several trusted Macs
 
 ```sh
@@ -89,4 +117,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-See [design](DESIGN.md) and [industry comparison](COMPARISON.md).
+See [design](DESIGN.md), [decision history](adr/README.md) and [industry comparison](COMPARISON.md).

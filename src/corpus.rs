@@ -37,7 +37,7 @@ fn identity(root: &Path, commit: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn run(root: &Path, args: &[String]) -> Result<()> {
+pub fn run(root: &Path, args: &[String], row: &mut Value) -> Result<()> {
     let scratch = root
         .canonicalize()?
         .join("target")
@@ -72,6 +72,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let data = fs::read(&scratch)?;
     fs::remove_file(&scratch)?;
     let mut report: Value = serde_json::from_slice(&data)?;
+    for key in ["profile", "times", "part", "binary", "bun", "rustc", "node"] {
+        row[key] = report[key].clone();
+    }
     if let Some((commit, id, file)) = binding {
         identity(root, commit)?;
         report["commit"] = json!(commit);
@@ -81,7 +84,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub fn verify(root: &Path, commit: &str, id: &str, total: &str, files: &[String]) -> Result<()> {
+pub fn verify(
+    root: &Path,
+    commit: &str,
+    id: &str,
+    total: &str,
+    files: &[String],
+    summary: &mut Value,
+) -> Result<()> {
     identity(root, commit)?;
     let names = cases(root)?;
     let count = number(total, names.len())?;
@@ -90,6 +100,7 @@ pub fn verify(root: &Path, commit: &str, id: &str, total: &str, files: &[String]
     }
     let mut seen = BTreeSet::new();
     let mut environment = None;
+    let mut workers = vec![];
     for file in files {
         let row: Value = serde_json::from_slice(&fs::read(file)?)?;
         if row["commit"] != commit || row["run"] != id {
@@ -138,7 +149,10 @@ pub fn verify(root: &Path, commit: &str, id: &str, total: &str, files: &[String]
         {
             return Err(format!("wrong cases or times for part {index}").into());
         }
+        workers.push(row);
     }
+    summary["workers"] = json!(workers);
+    summary["run"] = json!(id);
     println!(
         "verified {} cases at {commit} across {count} parts for {id}",
         names.len()

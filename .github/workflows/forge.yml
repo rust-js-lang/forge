@@ -52,8 +52,15 @@ jobs:
           echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(jq -cn --argjson n "$PARTS" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"
       - run: rustup update stable --no-self-update && cargo build --locked
-      - working-directory: source
-        run: rustup show && cargo build --locked
+      - run: target/debug/forge inventory source && target/debug/forge build source
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: build-profile
+          path: |
+            source/target/forge/runs/*.json
+            source/target/cargo-timings/cargo-timing.html
+          retention-days: 7
       - id: pack
         run: |
           echo "digest=$(sha256sum source/target/debug/rust-js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -127,3 +134,9 @@ jobs:
         run: |
           tar -xzf tools.tgz target/debug/forge
           target/debug/forge verify source "$COMMIT" "$GITHUB_RUN_ID" "$COUNT" receipt-*.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: verified-profile
+          path: source/target/forge/runs/*.json
+          retention-days: 7

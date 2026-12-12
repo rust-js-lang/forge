@@ -53,7 +53,7 @@ fn dispatch(host: &str, commit: &str, part: &str, run: &str, path: &str) -> Resu
     Ok(())
 }
 
-pub fn execute(root: &Path, hosts: &[String]) -> Result<()> {
+pub fn execute(root: &Path, hosts: &[String], row: &mut serde_json::Value) -> Result<()> {
     let commit = revision(root)?;
     let count = hosts.len();
     let mut unique = HashSet::new();
@@ -101,5 +101,5 @@ pub fn execute(root: &Path, hosts: &[String]) -> Result<()> {
     if !errors.is_empty() {
         return Err(errors.join("\n").into());
     }
-    corpus::verify(root, &commit, &run, &count.to_string(), &files)
+    corpus::verify(root, &commit, &run, &count.to_string(), &files, row)
 }

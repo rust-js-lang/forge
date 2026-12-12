@@ -33,13 +33,27 @@ not an immutable snapshot. Named cases restrict the watch to the corpus.
    placement within its share.
 2. The Rust.js runner distributes that share among Bun processes. It starts
    with equal counts and uses measured JUnit durations on later runs. Only
-   the first global part owns the suite controls.
+   the first global part owns the suite controls. The Rust.js CPU and memory
+   budget limits concurrent parts.
 3. Compare successful JUnit observations with the assignment. Reject missing,
    repeated, skipped or unexpected cases. A failed process cannot produce
    a passing receipt. Timing data never substitutes for a test result.
 4. For a fleet sweep, verify revision, run ID, toolchain versions, unique
    part indices and exact case membership. Independently built Mac binaries
    can differ. The Actions matrix additionally requires one pinned digest.
+
+## Performance and monitoring
+
+Cargo metadata describes workspace targets. Cargo build events distinguish
+fresh and rebuilt artifacts. Run records under `target/forge/runs` capture
+elapsed time, outcomes and available phase timings. Status reads open
+records and pending corpus directories. Bun counts include
+controls. Verified corpus counts cover only assigned case names. Job spans
+are relative to each worker. Summing parallel spans overstates wall time.
+
+The Rust.js v4 compile cache checks output bytes before reuse and counts
+hits, misses, bypasses and damage. Code that reads excluded scheduling
+variables bypasses reuse. Mutable caches stay local.
 
 ## Trust and failure
 
@@ -53,5 +67,5 @@ A failed worker fails the sweep. Start a new run to retry. The current CLI
 has no persistent queue, cross-host work stealing or remote dirty snapshots.
 Physical fleet validation remains open until the Macs are reachable.
 
-See [operations](README.md), [industry comparison](COMPARISON.md) and
+See [architecture decisions](adr/README.md), [operations](README.md), [industry comparison](COMPARISON.md) and
 [research notes](RESEARCH.md) for details.

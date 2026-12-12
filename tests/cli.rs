@@ -57,6 +57,7 @@ expect(process.env.RUST_JS_SNAPSHOTS).toBeUndefined();
                     .success()
             );
         }
+        fs::write(root.join(".git/info/exclude"), "/target/\n").unwrap();
         Self(root)
     }
     fn cli(&self, cmd: &str, args: &[&str]) -> Output {
@@ -289,5 +290,98 @@ await Bun.write(process.argv[3],"{}");
     assert!(
         log.contains("superseded") && log.contains("passed"),
         "{log}"
+    );
+}
+
+#[test]
+fn monitor_keeps_failures_counts_and_worker_relative_traces() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.0.join("scripts")).unwrap();
+    fs::write(
+        f.0.join("scripts/forgeRun.ts"),
+        r#"
+import {writeFileSync} from "node:fs";
+const [part,path,name]=process.argv.slice(2);
+if(name==="fail.rs")process.exit(1);
+writeFileSync(path,JSON.stringify({part,times:{[name]:0.25},profile:{
+available:3,selected:1,build:0.1,tests:2,artifacts:5,fresh:3,
+spans:[{part:"first",start:0.5,seconds:1.25,bun:true,counts:{passed:15,failed:0,skipped:2}},
+{part:"other",start:0,seconds:1,bun:true}]}}));"#,
+    )
+    .unwrap();
+    let run = |name: &str| {
+        assert!(f.cli("corpus", &[name]).status.success());
+        let report = String::from_utf8(f.cli("report", &[]).stdout).unwrap();
+        assert!(
+            report.contains(
+                "15 ran (15 passed, 0 failed), 2 skipped registrations, 1 jobs without counts"
+            ),
+            "{report}"
+        );
+        assert!(report.contains("5 artifacts, 2 built, 3 fresh"));
+        assert!(report.contains("1 verified cases / 1 assigned / 3 available"));
+        let trace: serde_json::Value = serde_json::from_slice(&f.cli("trace", &[]).stdout).unwrap();
+        assert_eq!(trace["traceEvents"][1]["dur"], 1250000.);
+        let row: serde_json::Value = serde_json::from_slice(&f.cli("json", &[]).stdout).unwrap();
+        row["id"].as_str().unwrap().to_string()
+    };
+    let a = run("a.rs");
+    let b = run("a.rs");
+    assert!(f.cli("compare", &[&a, &b]).status.success());
+    let c = run("b.rs");
+    assert!(!f.cli("compare", &[&a, &c]).status.success());
+    assert!(!f.cli("corpus", &["fail.rs"]).status.success());
+    assert!(
+        String::from_utf8_lossy(&f.cli("history", &[]).stdout)
+            .lines()
+            .next()
+            .unwrap()
+            .contains("failed")
+    );
+    assert!(!f.cli("json", &["../outside"]).status.success());
+}
+
+#[test]
+fn inventory_distinguishes_targets_from_build_events() {
+    let f = Fixture::new();
+    fs::create_dir(f.0.join("src")).unwrap();
+    fs::write(f.0.join("src/main.rs"), "fn main(){}").unwrap();
+    fs::write(
+        f.0.join("Cargo.toml"),
+        "[package]\nname='demo'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    assert!(
+        Command::new("cargo")
+            .current_dir(&f.0)
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let inv: serde_json::Value = serde_json::from_slice(&f.cli("inventory", &[]).stdout).unwrap();
+    assert_eq!(inv["workspace_targets"], 1);
+    assert_eq!(inv["corpus_cases"], 3);
+    for fresh in [0, 1] {
+        let result = f.cli("build", &["--offline"]);
+        assert!(result.status.success(), "{result:?}");
+        let run: serde_json::Value = serde_json::from_slice(&f.cli("json", &[]).stdout).unwrap();
+        assert_eq!(run["profile"]["fresh"], fresh);
+    }
+}
+
+#[test]
+fn status_separates_planned_cases_from_observed_files() {
+    let f = Fixture::new();
+    let dir = f.0.join("target/forge/run-abc");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("1"), "a.rs\nb.rs").unwrap();
+    fs::write(dir.join("2"), "c.rs").unwrap();
+    fs::write(dir.join("corpus-1-of-2.xml"), "<testsuites></testsuites>").unwrap();
+    fs::write(dir.join("corpus-2-of-2.xml"), "<testsuites>").unwrap();
+    let output = f.cli("status", &[]);
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("3 cases assigned, 1/2 reports closed")
     );
 }
