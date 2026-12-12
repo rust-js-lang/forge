@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Forge · Rust.js run inspector</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e31;--sub:#496568;--rule:#d3dfdf;--green:#007262;--paper:#fff;--warn:#b13d1c}
+body{margin:0;background:#f2f6f5;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header div{max-width:1250px;margin:auto;padding:0 4vw}
+header{background:#123236;color:white}
+header div,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header div{padding-block:18px}
+header strong{letter-spacing:2px}
+header span{color:#ace6d8;font-size:14px}
+main{padding-block:32px}
+h1,h2,p{margin:0}
+h1{font-size:32px;letter-spacing:-1px}
+h2{font-size:18px;letter-spacing:-.3px}
+p,small,footer{color:var(--sub)}
+section{margin:24px 0;border:1px solid var(--rule);background:var(--paper);border-radius:12px;overflow:hidden}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule)}
+#metrics div{background:white;padding:20px}
+#metrics b{display:block;font-size:30px;line-height:1.4;letter-spacing:-1px;overflow-wrap:anywhere}
+small{font-size:13px}
+.passed{color:var(--green)}
+.failed{color:var(--warn)}
+select,input,button{background:var(--paper);border:1px solid #aac0bf;padding:9px 12px;border-radius:7px;color:var(--ink);font:inherit;max-width:100%}
+button,select{cursor:pointer}
+button:hover{background:#e7f3f0}
+select{font-size:14px}
+.pad{padding:18px 20px}
+.scroll{max-height:55vh;overflow:auto}
+table{border-collapse:separate;border-spacing:0;width:100%;text-align:left;white-space:nowrap;font-size:14px}
+th,td{padding:10px 14px;border-bottom:1px solid #e4ebea}
+th{position:sticky;top:0;background:#f5f9f8;z-index:1;color:var(--sub);font-weight:550}
+tr:hover{background:#f7faf9}
+td:first-child,th:first-child{padding-left:20px}
+td:last-child,th:last-child{text-align:right;padding-right:20px}
+td:first-child{max-width:420px;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,monospace;font-size:13px}
+.track{min-width:190px;width:32%;background:linear-gradient(to right,#dce8e6 1px,transparent 1px) 0/25% 100%}
+.bar{height:12px;background:#169e87;min-width:2px;border-radius:2px}
+.bad{background:#db633b}
+#info{margin-top:12px}
+#details select{min-width:9em}
+footer{font-size:13px}
+@media(max-width:720px){#metrics{grid-template-columns:1fr 1fr}#metrics b{font-size:23px}#metrics div{padding:14px}h1{font-size:26px}select,input{width:100%}.pad{padding:14px}td:first-child{max-width:220px}}
+</style>
+<header><div><strong>FORGE</strong><span>Rust.js &nbsp; / &nbsp; Run inspector</span></div></header>
+<main>
+<div class="row"><h1 id="heading"></h1><select id="run" aria-label="Choose a run"></select></div>
+<p id="info"></p>
+<section id="metrics"></section>
+<section>
+<div class="row pad"><h2>Execution by worker</h2><small>Durations in seconds</small></div>
+<div class="scroll" id="workers"></div>
+</section>
+<section>
+<div class="row pad" id="details"><h2>Inspect work</h2><select id="view" aria-label="Work type"></select><input type="search" id="query" aria-label="Filter by name or worker" placeholder="Filter jobs or workers"><select id="order" aria-label="Sort order"><option value="cost">Longest first</option><option value="start">Start order</option><option value="name">Name</option></select></div>
+<p id="note" class="pad" aria-live="polite"></p>
+<div class="scroll" id="work"></div>
+</section>
+<footer>Local snapshot of up to 30 runs. Refresh with <code>forge dashboard ROOT</code>. Each worker has its own time origin. An em dash marks an unreported value.</footer>
+</main>
+<script type="application/json" id="data">__FORGE_RUNS__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const runs=JSON.parse($("data").textContent);
+const text=(tag,value,cls="")=>{const n=document.createElement(tag); n.className=cls; n.textContent=value??"—"; return n};
+const num=n=>Number.isFinite(n)?n.toLocaleString("en-US"):"—";
+const sec=n=>Number.isFinite(n)?n.toFixed(3):"—";
+const time=n=>Number.isFinite(n)?sec(n)+" s":"—";
+const option=(key,label)=>{const o=text("option",label);o.value=key;return o};
+const col=(values,tag)=>{const row=document.createElement("tr");for(const x of values) row.append(x instanceof Node?x:text(tag,x));return row};
+function table(id,head,rows){
+ const t=document.createElement("table");t.createTHead().append(col(head,"th"));const body=t.createTBody();
+ for(const r of rows)body.append(col(r,"td"));
+ $(id).replaceChildren(t);
+}
+function metric(label,value,note,cls){
+ const box=document.createElement("div");box.append(text("p",label),text("b",value,cls),text("small",note));$("metrics").append(box);
+}
+let lists={};
+function draw(){
+ const row=runs[Number($("run").value)], bun=row.totals?.bun, prof=row.profile||{};
+ const workers=row.workers||[row];
+ $("heading").textContent=row.command[0].toUpperCase()+row.command.slice(1)+" · "+row.status;
+ $("heading").className=row.status==="passed"?"passed":row.status==="failed"?"failed":"";
+ $("info").textContent="Revision "+(row.commit?.slice(0,12)||"unknown")+"   /   Run "+row.id;
+ $("metrics").replaceChildren();
+ metric(row.command==="verify"?"Verification time":"Wall time",time(row.seconds),workers.length+" worker"+(workers.length===1?"":"s"));
+ if(row.command==="build"){
+  metric("Cargo artifacts",num(prof.artifacts),"Including dependencies");
+  metric("Rebuilt",num(prof.artifacts-prof.fresh),"Compiler outputs");
+  metric("Fresh",num(prof.fresh),"Reused by Cargo");
+ }else{
+  metric("Bun tests run",num(bun?.ran),bun?num(bun.passed)+" passed · "+num(bun.failed)+" failed":"No counts reported",bun?.failed?"failed":"");
+  metric("Skipped",num(bun?.skipped),bun?num(bun.jobs_without_counts)+" jobs missing counts":"Registrations");
+  metric("Verified cases",num(row.totals?.verified_cases),prof.available!=null?num(prof.available)+" in corpus":"Corpus programs");
+ }
+ lists={Jobs:[],Cases:[],Artifacts:[]};
+ const rows=workers.map(w=>{
+  const p=w.profile||{}, host=w.host||w.part||"local", cache=p.cache;
+  for(const s of p.spans||[])lists.Jobs.push({...s,host,name:s.part});
+  for(const [name,seconds] of Object.entries(w.times||{}))lists.Cases.push({name,seconds,host});
+  for(const a of p.outputs||[])lists.Artifacts.push({name:a.target,host,start:a.completed,fresh:a.fresh,kind:a.kind?.join(", ")});
+  return [host,sec(p.lease),p.shared?"Shared":sec(p.build),sec(p.tests),sec(p.stores),sec(p.compiles),num(p.capacity?.active),num(cache?.hit),num(cache?.miss),num(cache?.bypass),num(cache?.damaged)];
+ });
+ table("workers",["Worker","Lease","Build","Tests","Store prune","Compile prune","Slots","Hits","Misses","Bypasses","Damaged"],rows);
+ $("view").replaceChildren(...Object.keys(lists).filter(k=>lists[k].length).map(k=>option(k,k+" ("+num(lists[k].length)+")")));
+ $("query").value="";$("order").value=$("view").value==="Artifacts"?"start":"cost";show();
+}
+function show(){
+ const view=$("view").value, source=lists[view]||[], q=$("query").value.toLowerCase();
+ const list=source.filter(s=>(s.name+" "+s.host).toLowerCase().includes(q));
+ const sort=$("order").value;
+ list.sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="start"?(a.start??0)-(b.start??0):(b.seconds??0)-(a.seconds??0));
+ if(!view){$("note").textContent="No job or artifact measurements available for this run.";$("work").replaceChildren();return}
+ const jobs=view==="Jobs", artifacts=view==="Artifacts";
+ const total=source.reduce((m,s)=>Math.max(m,(s.start??0)+(s.seconds??0)),0)||1;
+ $("note").textContent=num(list.length)+" matches. "+(jobs?"Bars show worker-relative job spans. CPU and lock wait are job-seconds.":artifacts?"Completion is measured from Cargo startup. See Cargo timings for crate durations.":"Case bars show individual durations.");
+ $("order").options[0].disabled=artifacts;$("order").options[1].disabled=view==="Cases";
+ const heads=artifacts?["Target","Worker","Kind","State","Completed"]:jobs?["Job","Worker","Timeline","Start","CPU","Lock wait","Exit","Duration"]:["Case","Worker","Duration","Seconds"];
+ table("work",heads,list.map(s=>{
+  const name=text("td",s.name);name.title=s.name;
+  if(artifacts)return [name,s.host,s.kind,s.fresh?"Fresh":"Rebuilt",sec(s.start)];
+  const track=text("td","","track"),bar=text("div","",s.code?"bar bad":"bar");
+  bar.style.marginLeft=(s.start??0)/total*100+"%";bar.style.width=s.seconds/total*100+"%";
+  track.append(bar);return [name,s.host,track,...(jobs?[sec(s.start),sec(s.cpu),sec(s.locked),s.code]:[]),sec(s.seconds)];
+ }));
+}
+runs.forEach((r,i)=>$("run").append(option(i,new Date(r.started_ms).toLocaleString()+" · "+r.command+" · "+r.status)));
+$("run").onchange=draw;$("view").onchange=()=>{$("order").value=$("view").value==="Artifacts"?"start":"cost";show()};
+$("query").oninput=show;$("order").onchange=show;draw();
+</script>
+</html>

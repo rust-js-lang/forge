@@ -400,3 +400,19 @@ fn status_separates_planned_cases_from_observed_files() {
         String::from_utf8_lossy(&output.stdout).contains("3 cases assigned, 1/2 reports closed")
     );
 }
+
+#[test]
+fn dashboard_is_offline_and_does_not_interpret_job_names_as_html() {
+    let f = Fixture::new();
+    let dir = f.0.join("target/forge/runs");
+    fs::create_dir_all(&dir).unwrap();
+    let row = serde_json::json!({"schema":1,"id":"one","command":"check","status":"passed","seconds":3,
+        "profile":{"spans":[{"part":"</script><img src=x>","seconds":2}]}});
+    fs::write(dir.join("one.json"), row.to_string()).unwrap();
+    assert!(f.cli("dashboard", &[]).status.success());
+    let html = fs::read_to_string(f.0.join("target/forge/dashboard.html")).unwrap();
+    assert!(!html.contains("<img src=x>"));
+    assert!(html.contains("\\u003c/script>"));
+    assert!(!html.contains("https://"));
+    assert!(!html.contains("innerHTML"));
+}

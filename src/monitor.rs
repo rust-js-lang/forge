@@ -354,6 +354,26 @@ pub fn inspect(root: &Path, cmd: &str, args: &[String]) -> Result<()> {
         Ok(serde_json::from_slice(&fs::read(path)?)?)
     };
     match (cmd, args) {
+        ("dashboard", []) => {
+            let mut data = vec![];
+            for p in paths.iter().rev().take(30) {
+                if let Ok(mut row) = serde_json::from_slice::<Value>(&fs::read(p)?)
+                    && row["schema"] == 1
+                {
+                    row["totals"] = totals(&row);
+                    data.push(row);
+                }
+            }
+            if data.is_empty() {
+                return Err("no run records for dashboard".into());
+            }
+            // Escape script terminators even though the payload is inert JSON.
+            let json = serde_json::to_string(&data)?.replace('<', "\\u003c");
+            let html = include_str!("dashboard.html").replace("__FORGE_RUNS__", &json);
+            let file = root.join("target/forge/dashboard.html");
+            fs::write(&file, html)?;
+            println!("{}", file.canonicalize()?.display());
+        }
         ("history", []) => {
             for p in paths.iter().rev().take(30) {
                 if let Ok(row) = serde_json::from_slice(&fs::read(p)?) {

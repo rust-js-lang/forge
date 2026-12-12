@@ -52,6 +52,10 @@ records and pending corpus directories. Bun counts include controls. Verified
 corpus counts cover assigned names. Summed job spans measure concurrency
 relative to each worker’s pool time. The coordinator measures wall time.
 
+A direct Bun suite or fast check writes one completed record. The CLI owns
+the record when it launches the run. Actions receives a step summary.
+The offline dashboard, text reports and traces read the same local history.
+
 The Rust.js v4 compile cache checks output bytes before reuse and counts
 hits, misses, bypasses and damage. Code that reads excluded scheduling
 variables bypasses reuse. Mutable caches stay local.

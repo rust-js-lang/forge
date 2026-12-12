@@ -40,11 +40,18 @@ dependencies, toolchains and environment variables require restarting the watch.
 forge inventory ../rust-js
 forge status ../rust-js
 forge history ../rust-js
+forge dashboard ../rust-js
 forge report ../rust-js
 forge json ../rust-js
 forge compare ../rust-js OLD_ID NEW_ID
 forge trace ../rust-js RUN_ID > /tmp/forge-trace.json
 ```
+
+Open the path printed by `forge dashboard` to inspect the last 30 runs
+offline. Switch runs, filter by worker or job, and sort the timeline. Run
+the command again to refresh the snapshot. The dashboard embeds the local
+records, including worker names. Direct Rust.js suites and fast checks
+appear in the same history when complete.
 
 Inventory counts Cargo workspace targets, top-level Bun test files and corpus
 cases alongside the separate rustc reference inventory. Status shows open

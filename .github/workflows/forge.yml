@@ -134,9 +134,12 @@ jobs:
         run: |
           tar -xzf tools.tgz target/debug/forge
           target/debug/forge verify source "$COMMIT" "$GITHUB_RUN_ID" "$COUNT" receipt-*.json
+          target/debug/forge dashboard source
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: verified-profile
-          path: source/target/forge/runs/*.json
+          path: |
+            source/target/forge/runs/*.json
+            source/target/forge/dashboard.html
           retention-days: 7

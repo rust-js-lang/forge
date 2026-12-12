@@ -11,6 +11,7 @@ four records document decisions already in the implementation.
 | [0003](0003-watch.md) | 2026-12-12 | Coalesce local edits by content |
 | [0004](0004-cache.md) | 2026-12-12 | Verify cached outputs and bound concurrency |
 | [0005](0005-observability.md) | 2026-12-12 | Record measurements independently of verification |
+| [0006](0006-native-reports.md) | 2026-12-12 | Keep one run history for Bun and Forge |
 
 For a new decision, take the next number, give the date and status, and
 explain the context, choice, alternatives and consequences. Link it here
