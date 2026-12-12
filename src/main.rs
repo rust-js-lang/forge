@@ -11,7 +11,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | fleet ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | {doctor|fleet} ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -50,6 +50,7 @@ fn execute() -> Result<()> {
                 return monitor::inspect(root, cmd, rest);
             }
             "ci" if rest.len() <= 1 => return monitor::ci(root, rest),
+            "doctor" => return fleet::doctor(root, rest),
             "status" if rest.is_empty() => return monitor::status(root),
             "inventory" if rest.len() <= 1 => return inventory::show(root, rest.first()),
             "build" | "check" | "suite" | "mutations" | "worker" | "corpus" | "verify"

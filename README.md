@@ -96,8 +96,14 @@ status, with the detailed phase breakdown in the native console output.
 ## Several trusted Macs
 
 ```sh
+forge doctor ../rust-js machine-01 machine-02 machine-03
 forge fleet ../rust-js machine-01 machine-02 machine-03
 ```
+
+Run `doctor` to check connectivity, tools, platform, Node and Bun versions,
+duplicate machines and checkout state without starting a build. It reserves
+no capacity. `fleet` repeats the checks and stops before dispatch if any
+worker fails. A reboot between probe and dispatch requires a fresh run.
 
 Use a clean, trusted revision available from the public origin. Supply one
 SSH alias per machine. Each needs key-based login, Git, rustup, Bun and Node
@@ -107,7 +113,8 @@ builds the compiler incrementally, and builds and compares the native programs
 assigned to that host. Compilers are built independently on Macs. No private
 GitHub token or listening service is needed. The lock directory prevents two
 sessions from changing the same clone. After an interrupted connection inspect
-the host before clearing a stale lock.
+the host before clearing a stale lock. If a clone is incomplete or dirty,
+move the source directory aside to preserve edits before retrying.
 
 The coordinator checks the full case membership of every receipt, revision,
 run ID, runtime versions and host compiler digests. Hosts are trusted. Reports

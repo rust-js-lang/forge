@@ -16,6 +16,7 @@ four records document decisions already in the implementation.
 | [0008](0008-public-actions.md) | 2026-12-12 | Use separate public queues for fast checks and corpus runs |
 | [0009](0009-check-import.md) | 2026-12-12 | Read the canonical Rust.js Check run |
 | [0010](0010-ci-cache.md) | 2026-12-12 | Reuse unchanged compiler inputs across Rust.js revisions |
+| [0011](0011-worker-readiness.md) | 2026-12-12 | Check the whole fleet before dispatch |
 
 For a new decision, take the next number, give the date and status, and
 explain the context, choice, alternatives and consequences. Link it here

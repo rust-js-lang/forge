@@ -190,20 +190,38 @@ fn fleet_runs_all_hosts_and_rejects_a_failed_session() {
     fs::write(&ssh, r#"#!/bin/sh
 set -eu
 cat >/dev/null
-for arg; do
-  case "$arg" in
-    broken) exit 255 ;;
-    1/2) times='{"a.rs":1,"c.rs":1}' ;;
-    2/2) times='{"b.rs":1}' ;;
+while [ "$1" != sh ]; do host=$1; shift; done
+shift 3
+mode=$1; run=$2
+case "$host" in broken) exit 255 ;; esac
+if [ "$mode" = probe ]; then
+  case "$host" in
+    duplicate) host=worker1 ;;
+    mixed) version=2 ;;
   esac
-done
-printf '{"part":"%s","binary":"%064d","times":%s,"node":"26","bun":"1","rustc":"1"}' "$arg" 0 "$times"
+  printf '{"machine":"%s","bun":"%s","node":"26","arch":"arm64"}' "$host" "${version:-1}"
+  exit
+fi
+echo "$host" >>"$MARKER"
+commit=$3; part=$4
+case "$part" in
+  1/2) times='{"a.rs":1,"c.rs":1}' ;;
+  2/2) times='{"b.rs":1}' ;;
+esac
+case "$host" in
+  stale) run=previous ;;
+  wrong) commit=other ;;
+  switched) host=worker1 ;;
+esac
+printf '{"machine":"%s","run":"%s","commit":"%s","part":"%s","binary":"%064d","times":%s,"node":"26","bun":"1","rustc":"1"}' "$host" "$run" "$commit" "$part" 0 "$times"
 "#).unwrap();
     fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(f.0.join(".git/info/exclude"), "/target/\n").unwrap();
-    let fleet = |host: &str| {
+    let marker = f.0.join(".git/dispatched");
+    let fleet = |command: &str, host: &str| {
         Command::new(env!("CARGO_BIN_EXE_forge"))
-            .arg("fleet")
+            .arg(command)
+            .env("MARKER", &marker)
             .arg(&f.0)
             .args(["worker1", host])
             .env(
@@ -213,10 +231,23 @@ printf '{"part":"%s","binary":"%064d","times":%s,"node":"26","bun":"1","rustc":"
             .output()
             .unwrap()
     };
-    let ok = fleet("worker2");
+    assert!(fleet("doctor", "worker2").status.success());
+    for bad in [
+        "broken",
+        "duplicate",
+        "mixed",
+        "worker1",
+        "-oProxyCommand=false",
+        "bad name",
+    ] {
+        assert!(!fleet("fleet", bad).status.success());
+        assert!(!marker.exists(), "work started despite {bad}");
+    }
+    let ok = fleet("fleet", "worker2");
     assert!(ok.status.success(), "{ok:?}");
-    for bad in ["broken", "worker1", "-oProxyCommand=false", "bad name"] {
-        assert!(!fleet(bad).status.success());
+    assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
+    for bad in ["stale", "wrong", "switched"] {
+        assert!(!fleet("fleet", bad).status.success());
     }
 }
 
@@ -472,4 +503,112 @@ esac
         2
     );
     assert!(!f.cli("ci", &["--help"]).status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_script_probes_without_writes_and_locks_a_real_checkout() {
+    use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+    let f = Fixture::new();
+    fs::write(f.0.join(".gitignore"), "/target/\n").unwrap();
+    for args in [
+        vec!["add", ".gitignore"],
+        vec![
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "ignore targets",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .current_dir(&f.0)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let home = f.0.join(".git/worker");
+    let store = home.join(".cache/rust-js-forge");
+    let bin = home.join(".bun/bin");
+    fs::create_dir_all(&bin).unwrap();
+    for (name, script) in [
+        ("rustup", "exit 0"),
+        (
+            "bun",
+            r#"case "$1" in
+      --version) echo 1.4.5 ;;
+      install) test "$2" = --frozen-lockfile ;;
+      scripts/forgeRun.ts)
+        test -d ../active || exit 31
+        printf '{"part":"%s"}' "$2" >"$3"
+        echo 'ordinary worker log'
+        ;;
+      *) exit 1 ;;
+    esac"#,
+        ),
+    ] {
+        let file = bin.join(name);
+        fs::write(&file, format!("#!/bin/sh\nset -eu\n{script}\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let shell = include_str!("../src/remote.sh").replace(
+        "https://github.com/rust-js-lang/rust-js.git",
+        &format!("file://{}", f.0.display()),
+    );
+    let run = |args: &[&str]| {
+        let mut child = Command::new("sh")
+            .args(["-s", "--"])
+            .args(args)
+            .env("HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(shell.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let probe = run(&["probe", "123"]);
+    assert!(probe.status.success(), "{probe:?}");
+    assert!(!store.exists());
+    let info: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let machine = info["machine"].as_str().unwrap();
+    let commit = f.head();
+    assert!(
+        !run(&["run", "123", &commit, "1/1", "other"])
+            .status
+            .success()
+    );
+    assert!(!store.exists());
+    for _ in 0..2 {
+        let result = run(&["run", "123", &commit, "1/1", machine]);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+            serde_json::json!({"part":"1/1","commit":commit,"machine":machine,"run":"123"})
+        );
+        assert!(!store.join("active").exists());
+    }
+    fs::create_dir(store.join("active")).unwrap();
+    assert!(!run(&["probe", "123"]).status.success());
+    fs::remove_dir(store.join("active")).unwrap();
+    fs::write(store.join("source/test/corpus/a.rs"), "edited").unwrap();
+    assert!(!run(&["probe", "123"]).status.success());
+    assert!(
+        !run(&["run", "123", &commit, "1/1", machine])
+            .status
+            .success()
+    );
+    assert!(!store.join("active").exists());
 }

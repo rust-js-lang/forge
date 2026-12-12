@@ -1,4 +1,5 @@
 use super::{Result, corpus, revision};
+use serde_json::Value;
 use std::{
     collections::HashSet,
     fs,
@@ -9,7 +10,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-fn dispatch(host: &str, commit: &str, part: &str, run: &str, path: &str) -> Result<()> {
+// OpenSSH constructs a remote shell command. Arguments are internal literals,
+// numeric IDs, validated Git hashes or per-run alphanumeric worker IDs.
+fn ssh(host: &str, args: &[&str]) -> Result<Value> {
     let mut child = Command::new("ssh")
         .args([
             "-T",
@@ -25,9 +28,8 @@ fn dispatch(host: &str, commit: &str, part: &str, run: &str, path: &str) -> Resu
             "sh",
             "-s",
             "--",
-            commit,
-            part,
         ])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -39,22 +41,40 @@ fn dispatch(host: &str, commit: &str, part: &str, run: &str, path: &str) -> Resu
     let result = child.wait_with_output()?;
     sent?;
     if !result.status.success() {
-        return Err(format!("{host}: {}", result.status).into());
+        return Err(format!("SSH failed ({})", result.status).into());
     }
-    let mut receipt: serde_json::Value = serde_json::from_slice(&result.stdout)?;
-    if receipt["part"] != part {
-        return Err("worker returned different part".into());
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+
+fn dispatch(
+    host: &str,
+    commit: &str,
+    part: &str,
+    run: &str,
+    machine: &str,
+    path: &str,
+) -> Result<()> {
+    let mut receipt = ssh(host, &["run", run, commit, part, machine])?;
+    if receipt["part"] != part
+        || receipt["commit"] != commit
+        || receipt["run"] != run
+        || receipt["machine"] != machine
+    {
+        return Err("worker identity or assignment changed".into());
     }
-    receipt["run"] = run.into();
-    receipt["commit"] = commit.into();
     receipt["host"] = host.into();
     fs::File::create_new(path)?.write_all(&serde_json::to_vec(&receipt)?)?;
     eprintln!("{host} finished {part}");
     Ok(())
 }
 
-pub fn execute(root: &Path, hosts: &[String], row: &mut serde_json::Value) -> Result<()> {
-    let commit = revision(root)?;
+pub fn doctor(root: &Path, hosts: &[String]) -> Result<()> {
+    preflight(root, hosts)?;
+    println!("{} workers ready", hosts.len());
+    Ok(())
+}
+
+fn preflight(root: &Path, hosts: &[String]) -> Result<(String, Vec<String>)> {
     let count = hosts.len();
     let mut unique = HashSet::new();
     if count == 0
@@ -74,6 +94,61 @@ pub fn execute(root: &Path, hosts: &[String], row: &mut serde_json::Value) -> Re
         .duration_since(UNIX_EPOCH)?
         .as_nanos()
         .to_string();
+    let answers = thread::scope(|scope| {
+        let probes = hosts
+            .iter()
+            .map(|host| scope.spawn(|| ssh(host, &["probe", &run]).map_err(|e| e.to_string())))
+            .collect::<Vec<_>>();
+        probes
+            .into_iter()
+            .map(|p| p.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut machines = Vec::new();
+    let mut first = None;
+    let mut errors = Vec::new();
+    for (host, answer) in hosts.iter().zip(answers) {
+        let data = match answer {
+            Ok(data) => data,
+            Err(e) => {
+                errors.push(format!("{host}: {e}"));
+                continue;
+            }
+        };
+        let machine = data["machine"].as_str().unwrap_or_default();
+        if machine.is_empty() || !machine.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            errors.push(format!("{host}: malformed worker ID"));
+            continue;
+        }
+        if machines.iter().any(|m| m == machine) {
+            errors.push(format!("{host}: two aliases resolve to the same machine"));
+            continue;
+        }
+        let [Some(arch), Some(node), Some(bun)] =
+            ["arch", "node", "bun"].map(|key| data[key].as_str().filter(|v| !v.is_empty()))
+        else {
+            errors.push(format!("{host}: missing runtime information"));
+            continue;
+        };
+        eprintln!("{host}  {arch}  Node {node}  Bun {bun}");
+        let versions = (arch.to_owned(), node.to_owned(), bun.to_owned());
+        if first.get_or_insert(versions.clone()) != &versions {
+            errors.push(format!(
+                "{host}: architecture, Node or Bun differs from first worker"
+            ));
+        }
+        machines.push(machine.to_owned());
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n").into());
+    }
+    Ok((run, machines))
+}
+
+pub fn execute(root: &Path, hosts: &[String], row: &mut Value) -> Result<()> {
+    let commit = revision(root)?;
+    let count = hosts.len();
+    let (run, machines) = preflight(root, hosts)?;
     let dir = root.join("target/forge").join(&run);
     fs::create_dir_all(&dir)?;
     let files: Vec<_> = (1..=count)
@@ -87,9 +162,11 @@ pub fn execute(root: &Path, hosts: &[String], row: &mut serde_json::Value) -> Re
             .enumerate()
             .map(|(i, (host, path))| {
                 let part = format!("{}/{count}", i + 1);
+                let machine = &machines[i];
                 let (commit, run) = (&commit, &run);
                 scope.spawn(move || {
-                    dispatch(host, commit, &part, run, path).map_err(|e| format!("{host}: {e}"))
+                    dispatch(host, commit, &part, run, machine, path)
+                        .map_err(|e| format!("{host}: {e}"))
                 })
             })
             .collect();
