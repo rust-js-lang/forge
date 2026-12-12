@@ -1,0 +1,24 @@
+# What Forge can learn from four local projects
+
+Reviewed on 2026-12-12. Links point to the revisions inspected. These are design comparisons, with no performance claims about running the other tools. The implementation uses Rust.js code and tests. It does not import another compiler or require another daemon.
+
+| Project | Useful idea | Rust.js implementation | What would invalidate it |
+|---|---|---|---|
+| [Takt](https://github.com/crmne/takt/blob/dd6c69e59c78f81dfb2004ab7c21de166eec8835/internal/sched/fit.go#L13-L35) | Use the same capacity decision to place work and explain delays | Bound concurrent case processes by the existing Rust.js CPU and memory budget. Keep the assigned cases fixed. | A worker silently drops work when the limit falls or spawns more jobs than the budget allows. |
+| [Kache](https://github.com/kunobi-ninja/kache/blob/e18a7c30bfdb2bf039a2fce6cb9291c6d6b4e632/crates/kache-protocol/src/events.rs#L7-L38) | Distinguish an eligible miss from an intentional bypass | Count JS compile hits, misses, bypasses and damaged entries per Bun process. Merge the counters once per run. | A forced fresh comparison is reported as a hit or timing the run changes reuse. |
+| [0xtlt/forge](https://github.com/0xtlt/forge/blob/ef93684d34c9cb1ffb52258dbc51598bd16caf7d/crates/forge-tool/src/store.rs#L1165-L1198) | Verify bytes before publishing outputs | Bind the ordered output names, bytes, recorded inputs and output streams into one checksum. Remove a damaged local entry from consideration and compile again. | Same-length corruption is restored or a file is written before all outputs validate. |
+| [Blaze](https://github.com/indexable-inc/blaze/blob/348e522b2e50975c680d04c79da12a027c12cb7c/crates/blaze-engine/src/finish_scale_sim.rs#L1-L24) | Verify incremental behavior against a reference algorithm at realistic scale | Replay 3,228 synthetic names through cold and partial histories on 1, 3 and 9 unequal workers. Compare every assignment to an independent sorted oracle. | A stale or missing timing changes the global set of cases. |
+
+## Why these boundaries matter
+
+Takt's [warm placement](https://github.com/crmne/takt/blob/dd6c69e59c78f81dfb2004ab7c21de166eec8835/internal/sched/warm.go#L9-L36) considers whether starting a cold environment takes longer than waiting. For Rust.js, use warm native outcomes and Cargo targets on the same Mac. A focused edit can be cheaper locally than an SSH round trip and cold install. Measure startup and queue delay separately before dispatching such edits automatically.
+
+Kache's [key version history](https://github.com/kunobi-ninja/kache/blob/e18a7c30bfdb2bf039a2fce6cb9291c6d6b4e632/src/cache_key.rs#L16-L40) records failures caused by missing inputs and path differences. A source program can observe paths, environments and diagnostics. Keep those inputs in the key. The Rust.js compiler records environment reads via dep-info. Reject an entry if the program reads an excluded scheduling variable. Change the cache version whenever the trust boundary changes.
+
+The [0xtlt store](https://github.com/0xtlt/forge/blob/ef93684d34c9cb1ffb52258dbc51598bd16caf7d/crates/forge-tool/src/store.rs#L1-L28) separates blobs from manifests and supports copy-on-write. Rust.js already has bounded per-checkout output entries. Validate those entries first. A checksum can detect damaged storage but cannot authenticate an untrusted writer. Sharing mutable Cargo targets between developers would risk stale outputs and lock contention.
+
+Blaze's [last-answer model](https://github.com/indexable-inc/blaze/blob/348e522b2e50975c680d04c79da12a027c12cb7c/crates/blaze-engine/src/last.rs#L1-L23) can stop propagation when output bytes stay equal. The equivalent boundary already exists in Rust.js in test/verified-runs.ts. Rerun the changed compiler, then reuse an eligible comparison only when generated JS, the native observation, runtime inputs and harness still agree. Never treat a coverage trace as proof that a compiler edit cannot affect another program.
+
+## Experiments to run next
+
+Measure the per-host cost of native compilation, JS compilation and JS execution independently. Share immutable compiler artifacts between compatible machines only after checking the toolchain and library closure. Test changing a fixture and restoring its bytes, warming one branch and requesting a sibling, killing a worker and corrupting a cache entry mid-run. Compare against a clean compiler for every scenario.
