@@ -46,6 +46,19 @@ than the first sweep. The 350 skipped registrations were the 14 controls on the
 other 25 parts. One pair measures warm reuse on this machine. It cannot
 isolate scheduling effects or predict speedups on the fleet.
 
+A second pair of installed CLI runs in an isolated checkout at the same
+revision took 176.280 s and 14.066 s (12.5×). Both had 212 fresh Cargo
+artifacts and populated native outcomes. The first had zero JS hits and the
+repeat had 9,275 of 9,420 eligible compiles. Both verified 3,228 cases and
+14 controls with zero damaged entries. This pair excludes the earlier setup
+run whose shell wrapper failed to export a receipt.
+
+In the normal checkout an incremental build took 0.403 s with all 212
+artifacts fresh. Two `forge corpus . adapter_drops.rs` commands took 6.465 s
+and 4.237 s, including 14 controls each. On the repeat the case took 0.165 s
+and compile cache maintenance took 1.964 s. This setup cost matters more
+for a single case than for the full corpus.
+
 The separate push check took 380.922 s across 506 jobs. It ran 8,496 Bun
 tests, reported 604 skipped registrations and verified 3,228 cases. Its
 v5 store was cold. The fast check and focused corpus runner have different
@@ -69,8 +82,22 @@ shared build job took 325 s. Two workers used four slots each and ran
 1,614 cases each in 335.6 s and 332.2 s of test time. Their jobs overlapped.
 Both receipts used one compiler digest. The verifier and an independent
 local replay of the receipts confirmed 3,228 distinct assigned cases and
-14 controls. The build and two outcome caches were saved. A future run
-is needed to measure their restore time.
+14 controls. The build and two outcome caches were saved.
+
+The [first cached run](https://github.com/rust-js-lang/forge/actions/runs/48982243041)
+at ce893c7 restored the compiler in about one second and completed the
+build job in 47 s. The shards restored 1,591 and 1,580 native outcomes
+respectively. Their test phases took 222.6 s and 183.6 s. Both started at
+the same time and the verifier accepted all 3,228 cases. JS compile caches
+were local to each ephemeral runner and recorded zero hits.
+
+The [next matrix](https://github.com/rust-js-lang/forge/actions/runs/48982490052)
+at 8ba7033 waited for the active run to finish. The cached build job took
+37 s. Only shard one collected inventory and both skipped repacking exact
+hits. The two test phases took 247.7 s and 227.2 s. All 3,228 cases passed.
+From build start through verification the two cached runs took 343 s and
+365 s respectively, excluding pending time. The shorter build and skipped
+steps did not yield a faster overall run in this pair.
 
 The [superseded matrix](https://github.com/rust-js-lang/forge/actions/runs/48979127416)
 allocated zero jobs. The [active matrix](https://github.com/rust-js-lang/forge/actions/runs/48978796588)
