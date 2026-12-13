@@ -139,6 +139,35 @@ fn rejects_source_changes_during_a_passing_run() {
 #[test]
 fn aggregate_requires_exact_membership_and_one_environment() {
     let f = Fixture::new();
+    // An explicit receipt call must never load project commands.
+    fs::write(f.0.join("forge.json"), "invalid").unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(&f.0)
+            .args(["add", "forge.json"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .current_dir(&f.0)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "--no-gpg-sign",
+                "-qm",
+                "manifest"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
     let head = f.head();
     let dir = f.0.join(".git");
     let one = dir.join("one.json");

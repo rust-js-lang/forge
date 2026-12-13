@@ -37,7 +37,9 @@ pub fn track(
     save(&path, &row)?;
     let result = work(&profile, &mut row);
     row["seconds"] = start.elapsed().as_secs_f64().into();
-    row["status"] = if result.is_ok() { "passed" } else { "failed" }.into();
+    if row["status"] == "running" {
+        row["status"] = if result.is_ok() { "passed" } else { "failed" }.into();
+    }
     if let Ok(bytes) = fs::read(&profile) {
         if let Ok(p) = serde_json::from_slice(&bytes) {
             row["profile"] = p;
@@ -46,7 +48,7 @@ pub fn track(
     }
     row["totals"] = totals(&row);
     let summary = render(&row);
-    eprint!("{summary}");
+    let _ = std::io::stderr().write_all(summary.as_bytes());
     if let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY")
         && let Ok(mut out) = fs::OpenOptions::new().append(true).open(file)
     {
@@ -56,7 +58,9 @@ pub fn track(
             summary.trim().replace('\n', "\n    ")
         );
     }
-    if let Err(e) = save(&path, &row) {
+    if mode.starts_with("task/") {
+        save(&path, &row)?;
+    } else if let Err(e) = save(&path, &row) {
         eprintln!("Forge report unavailable: {e}");
     }
     result
@@ -130,10 +134,15 @@ fn header(row: &Value) -> String {
         )
     };
     format!(
-        "{}  {}  {}  {}  {}",
+        "{}  {}  {}{}  {}  {}",
         label(&row["id"]),
         label(&row["command"]),
         label(&row["status"]),
+        if row["provisional"] == true {
+            " (provisional)"
+        } else {
+            ""
+        },
         elapsed,
         label(&row["commit"]).chars().take(12).collect::<String>()
     )
@@ -396,6 +405,8 @@ pub fn inspect(root: &Path, cmd: &str, args: &[String]) -> Result<()> {
         ("compare", [a, b]) => {
             let (old, new) = (get(a)?, get(b)?);
             if old["command"] != new["command"]
+                || old["manifest"] != new["manifest"]
+                || old["provisional"] != new["provisional"]
                 || old["status"] != "passed"
                 || new["status"] != "passed"
             {

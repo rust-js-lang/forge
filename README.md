@@ -1,11 +1,79 @@
 # Forge
 
-Forge runs Rust.js builds and checks from a laptop, coordinates a corpus sweep
-over SSH, and verifies parallel GitHub Actions receipts. The corpus scheduler
-ships with Rust.js itself so its public CI and local checks use the same code
-without a dependency on the Forge CLI.
+Forge runs builds and checks for trusted Git projects on macOS and Linux.
+It schedules independent commands concurrently, runs shared prerequisites
+once and records timings and logs. Cargo and other build tools keep control
+of incremental compilation. Rust.js also has a specialized corpus scheduler
+and receipt verifier. Grove uses the general project interface.
 
-## One machine
+## Add a project
+
+Install with `cargo install --locked --path .` from this repository.
+Ignore `/target/forge/` in your project's .gitignore and commit a regular
+file named `forge.json` at its root. For example, a Rust project can use
+
+```json
+{
+  "version": 1,
+  "jobs": 2,
+  "tasks": [
+    {"name":"format", "argv":["cargo","fmt","--check"], "timeout_seconds":60},
+    {"name":"unit", "argv":["cargo","test","--locked"], "resources":["cargo"], "timeout_seconds":600},
+    {"name":"check", "needs":["format","unit"], "argv":["cargo","check","--locked"], "timeout_seconds":300}
+  ]
+}
+```
+
+```sh
+forge plan . check
+forge task . unit
+forge check .
+forge watch .
+forge history .
+forge json .
+```
+
+Plan prints the dependency order without running tasks. Each task runs
+from the project root with inherited environment, closed stdin and a log
+under `target/forge/runs`. Review commands before running them. They have
+your host permissions. Forge passes argv directly without shell parsing.
+Keep secrets out of arguments and output. Use foreground commands that
+wait for all their children. Detached services are unsupported.
+
+Version 1 accepts up to 128 KiB, 1–128 tasks, 1–16 jobs and timeouts of
+1–86400 seconds. Names begin with an ASCII letter followed by letters,
+digits, underscores or hyphens, up to 64 characters. Task names must
+be unique ignoring case. Optional needs and resources are lists of names.
+Tasks sharing a resource run separately. One project invocation holds the
+checkout lock, including idle watch time. Resource names are local to that
+invocation. A failure stops admission and drains running siblings. On a
+timeout or supervisor interruption Forge signals the affected process
+groups with INT and allows ten seconds before forced termination. After
+a crash inspect running tasks and project state before retrying.
+
+Watch runs the check graph on stable edits. Review and restart on manifest
+changes. Dirty or watched results are provisional. Changes detected across
+a run supersede its result. This observes Git inputs at the boundaries,
+without tracking ignored artifacts or transient edits. Verification targets
+`verify` and `full` require a clean tree. Every invocation reruns its graph.
+
+## Grove on Apple Silicon
+
+From a [Grove](https://github.com/rust-js-lang/grove) checkout, use
+
+```sh
+forge check .
+forge task . signed
+forge verify .
+forge task . vm
+forge verify . --full
+```
+
+These are alternative scopes. The signed CLI verification needs no VMs.
+The last two require staged Grove inputs. See Grove's README for the
+fixture, network and guest requirements. Grove runs independently of Forge.
+
+## Rust.js on one machine
 
 Install the [Rust.js development dependencies](https://github.com/rust-js-lang/rust-js/blob/main/DEVELOPMENT.md)
 in the sibling Rust.js checkout. Build Forge with a current stable Rust.

@@ -2,6 +2,7 @@ mod corpus;
 mod fleet;
 mod inventory;
 mod monitor;
+mod project;
 mod watch;
 use std::{
     env,
@@ -11,7 +12,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | {doctor|fleet} ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge {task|plan} ROOT NAME | verify ROOT [--full] | {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | {doctor|fleet} ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -45,6 +46,9 @@ fn execute() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     if let [cmd, path, rest @ ..] = args.as_slice() {
         let root = Path::new(path);
+        if project::dispatch(cmd, root, rest)? {
+            return Ok(());
+        }
         match cmd.as_str() {
             "dashboard" | "history" | "report" | "compare" | "trace" | "json" => {
                 return monitor::inspect(root, cmd, rest);

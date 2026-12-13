@@ -1,9 +1,29 @@
-# Forge for Rust.js
+# Forge build tool
 
 Forge shortens the path from a compiler edit to a reproducible counterexample.
 Rust.js owns the compiler, the test oracle and the portable scheduler. The
 Forge CLI drives local development and verifies parallel GitHub Actions runs.
 SSH fleet support remains experimental.
+
+## Local project tasks
+
+[Project task graphs](adr/0013-project-tasks.md) let a trusted Git
+repository define checks independently of its language, test framework
+or CI provider. Resolve a single manifest at the project root. Validate
+the entire dependency graph before launching commands. Run ready tasks
+up to the project limit, excluding overlapping named resources. A task
+runs once per invocation even when shared by several dependents.
+
+Grove is the second supported project. Its manifest owns signing and
+verification tiers. Forge schedules those commands on the development
+host and records their outcomes. Grove owns its own VMs, isolation and
+receipts. A Grove workflow may independently use Forge inside a guest.
+Those invocations share no state. Neither product requires the other.
+
+The generic engine accepts trusted commands with the caller's access.
+It never leases a remote machine. Native build tools own incremental
+artifacts. A previous success never skips a required task. The Rust.js
+adapter below retains its existing suite, corpus and fleet protocols.
 
 ## Execution paths
 

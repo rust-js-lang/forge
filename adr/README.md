@@ -18,6 +18,7 @@ four records document decisions already in the implementation.
 | [0010](0010-ci-cache.md) | 2026-12-12 | Reuse unchanged compiler inputs across Rust.js revisions |
 | [0011](0011-worker-readiness.md) | 2026-12-12 | Check the whole fleet before dispatch |
 | [0012](0012-runner-setup.md) | 2026-12-12 | Reuse hosted runner setup for inventory |
+| [0013](0013-project-tasks.md) | 2026-12-13 | Give repositories a local task graph |
 
 For a new decision, take the next number, give the date and status, and
 explain the context, choice, alternatives and consequences. Link it here
