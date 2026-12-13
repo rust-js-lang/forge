@@ -20,6 +20,13 @@ host and records their outcomes. Grove owns its own VMs, isolation and
 receipts. A Grove workflow may independently use Forge inside a guest.
 Those invocations share no state. Neither product requires the other.
 
+With a manifest, build selects the build task. Without one, build profiles
+Cargo. A lock in the per-worktree Git directory survives output cleanup.
+The run record is saved before best-effort reporting. Console backpressure
+cannot delay task deadlines. Each task gets its own process group with
+a bounded interruption grace period. Explicitly detached children need
+project-owned supervision. A supervisor crash can leave an open record.
+
 The generic engine accepts trusted commands with the caller's access.
 It never leases a remote machine. Native build tools own incremental
 artifacts. A previous success never skips a required task. The Rust.js

@@ -48,6 +48,12 @@ pub fn track(
     }
     row["totals"] = totals(&row);
     let summary = render(&row);
+    if mode.starts_with("task/") {
+        fs::create_dir_all(&dir)?;
+        save(&path, &row)?;
+        crate::progress::summary(mode, summary);
+        return result;
+    }
     let _ = std::io::stderr().write_all(summary.as_bytes());
     if let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY")
         && let Ok(mut out) = fs::OpenOptions::new().append(true).open(file)
@@ -58,9 +64,7 @@ pub fn track(
             summary.trim().replace('\n', "\n    ")
         );
     }
-    if mode.starts_with("task/") {
-        save(&path, &row)?;
-    } else if let Err(e) = save(&path, &row) {
+    if let Err(e) = save(&path, &row) {
         eprintln!("Forge report unavailable: {e}");
     }
     result

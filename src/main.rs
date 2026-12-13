@@ -2,6 +2,7 @@ mod corpus;
 mod fleet;
 mod inventory;
 mod monitor;
+mod progress;
 mod project;
 mod watch;
 use std::{
@@ -146,11 +147,13 @@ fn execute_args(args: &[String], profile: &Path, row: &mut serde_json::Value) ->
     Ok(())
 }
 fn main() -> ExitCode {
-    match execute() {
+    let status = match execute() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("forge: {err}");
+            progress::progress(format!("forge: {err}"));
             ExitCode::FAILURE
         }
-    }
+    };
+    progress::finish();
+    status
 }

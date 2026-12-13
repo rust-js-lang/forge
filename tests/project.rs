@@ -272,3 +272,123 @@ fn supervisor_loss_keeps_live_command_fenced() {
     thread::sleep(Duration::from_millis(100));
     p.cli("check", &[], true);
 }
+#[test]
+fn deleting_build_outputs_does_not_release_checkout() {
+    let p = Project::new(json!([
+        task(
+            "active",
+            &[],
+            "rm -r target; touch .git/alive; while test ! -f .git/release; do sleep .05; done"
+        ),
+        task("check", &[], "true")
+    ]));
+    let mut owner = p
+        .cmd("task")
+        .arg("active")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    p.wait(".git/alive");
+    p.cli("check", &[], false);
+    fs::write(p.0.join(".git/release"), "").unwrap();
+    assert!(!owner.wait().unwrap().success());
+    p.cli("check", &[], true);
+}
+
+#[test]
+fn blocked_and_closed_diagnostics_cannot_prevent_timeout_or_save() {
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let mut t = task("timed", &[], "exec sleep 30");
+    t["timeout_seconds"] = json!(1);
+    let p = Project::new(json!([t, task("check", &[], "true")]));
+    let mut fds = [0; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let reader = unsafe { fs::File::from_raw_fd(fds[0]) };
+    let mut writer = unsafe { fs::File::from_raw_fd(fds[1]) };
+    let fd = writer.as_raw_fd();
+    assert_eq!(
+        unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) },
+        0
+    );
+    while writer.write_all(&[b'x'; 4096]).is_ok() {}
+    while writer.write_all(b"x").is_ok() {}
+    assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, 0) }, 0);
+    let mut proc = p
+        .cmd("task")
+        .arg("timed")
+        .stderr(writer.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while proc.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(6));
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(p.report()["profile"]["spans"][0]["status"], "timeout");
+    drop(reader);
+    assert!(p.cmd("check").stderr(writer).status().unwrap().success());
+    assert_eq!(p.report()["status"], "passed");
+}
+
+#[test]
+fn build_dispatch_and_worktree_lock() {
+    let p = Project::new(json!([task("build", &[], "touch target/built")]));
+    p.cli("build", &["--offline"], false);
+    assert!(!p.0.join("target/built").exists());
+    p.cli("build", &[], true);
+    assert!(p.0.join("target/built").exists());
+    let lock = fs::File::open(p.0.join(".git/forge-tasks.lock")).unwrap();
+    lock.try_lock().unwrap();
+    p.cli("build", &[], false);
+    let linked = p.0.join("target/other");
+    assert!(
+        Command::new("git")
+            .current_dir(&p.0)
+            .args(["worktree", "add", "-q", "--detach"])
+            .arg(&linked)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let other = Project(linked);
+    other.cli("build", &[], true);
+    assert!(other.0.join("target/built").exists());
+    assert_eq!(other.report()["forge_sha256"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn term_during_final_git_read_invalidates_success() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(json!([task("verify", &[], "touch target/ran")]));
+    let git = p.0.join(".git/git");
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+if test -e target/ran && test "$1" = status; then
+    touch target/blocked
+    for i in $(seq 1 100); do test -e target/resume && break; sleep .05; done
+fi
+exec /usr/bin/git "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut owner = p
+        .cmd("verify")
+        .env(
+            "PATH",
+            format!("{}/.git:{}", p.0.display(), std::env::var("PATH").unwrap()),
+        )
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    p.wait("target/blocked");
+    unsafe {
+        libc::kill(owner.id() as i32, libc::SIGTERM);
+    }
+    fs::write(p.0.join("target/resume"), "").unwrap();
+    assert!(!owner.wait().unwrap().success());
+    assert_eq!(p.report()["status"], "interrupted");
+    p.cli("verify", &[], true);
+}

@@ -18,38 +18,44 @@ file named `forge.json` at its root. For example, a Rust project can use
   "jobs": 2,
   "tasks": [
     {"name":"format", "argv":["cargo","fmt","--check"], "timeout_seconds":60},
-    {"name":"unit", "argv":["cargo","test","--locked"], "resources":["cargo"], "timeout_seconds":600},
-    {"name":"check", "needs":["format","unit"], "argv":["cargo","check","--locked"], "timeout_seconds":300}
+    {"name":"build", "argv":["cargo","build","--locked"], "resources":["cargo"], "timeout_seconds":600},
+    {"name":"check", "needs":["format","build"], "argv":["cargo","test","--locked"], "timeout_seconds":300}
   ]
 }
 ```
 
 ```sh
 forge plan . check
-forge task . unit
+forge build .
 forge check .
 forge watch .
 forge history .
 forge json .
 ```
 
-Plan prints the dependency order without running tasks. Each task runs
-from the project root with inherited environment, closed stdin and a log
+Plan prints the dependency order without running tasks. With a manifest,
+`forge build .` runs the declared build task, and refuses extra arguments.
+Without one it retains the Cargo profiler and argument forwarding.
+Progress and step summaries are best effort. Keep the task log directory
+intact while running checks. Removing it invalidates the run.
+
+Each task runs from the project root with inherited environment, closed stdin and a log
 under `target/forge/runs`. Review commands before running them. They have
 your host permissions. Forge passes argv directly without shell parsing.
 Keep secrets out of arguments and output. Use foreground commands that
 wait for all their children. Detached services are unsupported.
 
 Version 1 accepts up to 128 KiB, 1–128 tasks, 1–16 jobs and timeouts of
-1–86400 seconds. Names begin with an ASCII letter followed by letters,
+1–86400 seconds. Optional `grace_seconds` allows 1–120 seconds for shutdown.
+Names begin with an ASCII letter followed by letters,
 digits, underscores or hyphens, up to 64 characters. Task names must
 be unique ignoring case. Optional needs and resources are lists of names.
 Tasks sharing a resource run separately. One project invocation holds the
 checkout lock, including idle watch time. Resource names are local to that
 invocation. A failure stops admission and drains running siblings. On a
 timeout or supervisor interruption Forge signals the affected process
-groups with INT and allows ten seconds before forced termination. After
-a crash inspect running tasks and project state before retrying.
+groups with INT and by default allows ten seconds before forced termination.
+After a crash inspect running tasks and project state before retrying.
 
 Watch runs the check graph on stable edits. Review and restart on manifest
 changes. Dirty or watched results are provisional. Changes detected across
@@ -63,7 +69,7 @@ From a [Grove](https://github.com/rust-js-lang/grove) checkout, use
 
 ```sh
 forge check .
-forge task . signed
+forge build .
 forge verify .
 forge task . vm
 forge verify . --full

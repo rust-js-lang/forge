@@ -1,14 +1,17 @@
 //! Trusted, local, argv-only task graphs. No remote dispatch or result cache.
-use crate::{Result, git, monitor, watch};
+use crate::{Result, git, monitor, progress, watch};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    io::{self, Write},
+    io,
     os::fd::AsRawFd,
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::Path,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -29,10 +32,16 @@ struct Task {
     name: String,
     argv: Vec<String>,
     timeout_seconds: u64,
+    #[serde(default = "grace")]
+    grace_seconds: u64,
     #[serde(default)]
     needs: Vec<String>,
     #[serde(default)]
     resources: Vec<String>,
+}
+
+fn grace() -> u64 {
+    10
 }
 
 fn name(s: &str) -> bool {
@@ -62,6 +71,7 @@ impl Manifest {
                 || t.argv[0].is_empty()
                 || t.argv.iter().any(|s| s.contains('\0'))
                 || !(1..=86400).contains(&t.timeout_seconds)
+                || !(1..=120).contains(&t.grace_seconds)
                 || [&t.needs, &t.resources].iter().any(|v| {
                     v.iter().any(|s| !name(s)) || v.iter().collect::<BTreeSet<_>>().len() != v.len()
                 })
@@ -123,14 +133,16 @@ fn stable(root: &Path, raw: &[u8]) -> Result<()> {
 
 pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
     // Receipt verification has at least four arguments after ROOT.
-    if !matches!(cmd, "check" | "watch" | "verify" | "task" | "plan")
-        || (cmd == "verify" && args.len() >= 4)
+    if !matches!(
+        cmd,
+        "build" | "check" | "watch" | "verify" | "task" | "plan"
+    ) || (cmd == "verify" && args.len() >= 4)
         || (cmd == "plan" && args.first().is_some_and(|s| s.parse::<usize>().is_ok()))
     {
         return Ok(false);
     }
     let Some(raw) = config(root)? else {
-        if matches!(cmd, "watch" | "check")
+        if matches!(cmd, "watch" | "check" | "build")
             && Command::new("git")
                 .current_dir(root)
                 .args(["ls-files", "--error-unmatch", "--", "forge.json"])
@@ -143,6 +155,7 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
         return Ok(false);
     };
     let target = match (cmd, args) {
+        ("build", []) => "build",
         ("check" | "watch", []) => "check",
         ("verify", []) => "verify",
         ("verify", [flag]) if flag == "--full" => "full",
@@ -171,17 +184,23 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
     {
         return Err("ignore target/forge/ before running tasks".into());
     }
-    let dir = root.join("target/forge");
-    fs::create_dir_all(&dir)?;
+    // Worktree metadata survives cargo clean and other output removal.
+    let dir = std::path::PathBuf::from(git(root, &["rev-parse", "--absolute-git-dir"])?);
     let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join("tasks.lock"))?;
+        .open(dir.join("forge-tasks.lock"))?;
     lock.try_lock()
         .map_err(|e| format!("cannot reserve project tasks: {e}"))?;
+    let held = lock.metadata()?;
+    let current = dir.join("forge-tasks.lock").symlink_metadata()?;
+    if !held.is_file() || (held.dev(), held.ino()) != (current.dev(), current.ino()) {
+        return Err("worktree lock changed".into());
+    }
+    let binary = format!("{:x}", Sha256::digest(fs::read(std::env::current_exe()?)?));
     for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         if unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR
         {
@@ -208,6 +227,7 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
             let mode = format!("task/{target}");
             let outcome = monitor::track(root, &mode, |profile, row| {
                 row["manifest"] = json!(format!("{:x}", Sha256::digest(&raw)));
+                row["forge_sha256"] = json!(binary);
                 row["forge_version"] = json!(env!("CARGO_PKG_VERSION"));
                 row["input"] = json!(before);
                 row["provisional"] = json!(dirty || cmd == "watch");
@@ -228,7 +248,18 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
                     row["status"] = json!("superseded");
                     return Err("inputs changed during execution".into());
                 }
-                result
+                if stopped() {
+                    row["status"] = json!("interrupted");
+                    return Err("project interrupted".into());
+                }
+                result?;
+                if tasks
+                    .iter()
+                    .any(|task| !logs.join(format!("{}.log", task.name)).is_file())
+                {
+                    return Err("project logs removed during execution".into());
+                }
+                Ok(())
             });
             if cmd != "watch" {
                 outcome?;
@@ -242,7 +273,7 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
                 last.clear()
             }
             if let Err(e) = outcome {
-                let _ = writeln!(io::stderr(), "Forge check: {e}");
+                progress::progress(format!("Forge check: {e}"));
             }
         }
         previous = before;
@@ -344,13 +375,12 @@ fn run(
             }
             let t = pending.remove(i);
             let began = Instant::now();
-            let _ = writeln!(
-                io::stderr(),
+            progress::progress(format!(
                 "Forge starting {} ({}/{}.log)",
                 t.name,
                 logs.display(),
                 t.name
-            );
+            ));
             match launch(root, t, lock, logs) {
                 Ok(child) => active.push(Active {
                     task: t,
@@ -360,7 +390,7 @@ fn run(
                 }),
                 Err(e) => {
                     spans.push(json!({"part":t.name,"status":"spawn_error","error":e.to_string(),"argv":t.argv,"start":began.duration_since(start).as_secs_f64(),"seconds":0}));
-                    let _ = writeln!(io::stderr(), "{}: {e}", t.name);
+                    progress::progress(format!("{}: {e}", t.name));
                     failed = true;
                 }
             }
@@ -381,7 +411,7 @@ fn run(
                 }
             }
             if a.abort
-                .is_some_and(|at| at.elapsed() > Duration::from_secs(10))
+                .is_some_and(|at| at.elapsed() > Duration::from_secs(t.grace_seconds))
             {
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
@@ -394,7 +424,7 @@ fn run(
                 Err(e) => {
                     failed = true;
                     spans.push(json!({"part":t.name,"argv":t.argv,"status":"wait_error","error":e.to_string(),"seconds":a.began.elapsed().as_secs_f64()}));
-                    let _ = writeln!(io::stderr(), "{} wait: {e}", t.name);
+                    progress::progress(format!("{} wait: {e}", t.name));
                     return false;
                 }
             };
@@ -418,7 +448,7 @@ fn run(
                 json!({"part":t.name,"argv":t.argv,"status":state,"exit":status.code(),"log":log,
                 "start":a.began.duration_since(start).as_secs_f64(),"seconds":seconds}),
             );
-            let _ = writeln!(io::stderr(), "Forge {} {state} in {seconds:.2}s", t.name);
+            progress::progress(format!("Forge {} {state} in {seconds:.2}s", t.name));
             false
         });
         thread::sleep(Duration::from_millis(25));
