@@ -14,6 +14,13 @@ the entire dependency graph before launching commands. Run ready tasks
 up to the project limit, excluding overlapping named resources. A task
 runs once per invocation even when shared by several dependents.
 
+[Version 2](adr/0014-resource-budgets.md) adds CPU and RAM reservations.
+Resolve the host budget and opt-in Cargo parallelism before execution.
+Check the selected graph for feasibility, then admit ready tasks that
+fit beside active ones. Hold reservations until the task group exits.
+Reports bind capacity and allocation to the run. This is per-invocation
+scheduling for trusted commands. The OS and VM owner control isolation.
+
 Grove is the second supported project. Its manifest owns signing and
 verification tiers. Forge schedules those commands on the development
 host and records their outcomes. Grove owns its own VMs, isolation and

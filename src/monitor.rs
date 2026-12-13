@@ -410,6 +410,7 @@ pub fn inspect(root: &Path, cmd: &str, args: &[String]) -> Result<()> {
             let (old, new) = (get(a)?, get(b)?);
             if old["command"] != new["command"]
                 || old["manifest"] != new["manifest"]
+                || old["schedule"] != new["schedule"]
                 || old["provisional"] != new["provisional"]
                 || old["status"] != "passed"
                 || new["status"] != "passed"

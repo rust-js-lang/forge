@@ -13,7 +13,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "usage: forge {task|plan} ROOT NAME | verify ROOT [--full] | {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | {doctor|fleet} ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
+const USAGE: &str = "usage: forge task ROOT NAME | plan ROOT NAME [--resources] | verify ROOT [--full] | {build|check|suite|mutations|corpus|watch|inputs} ROOT [ARGS...] | status ROOT | inventory ROOT [TEST_TIMES_JSON] | ci ROOT [RUN_ID] | dashboard ROOT | history ROOT | {report|trace|json} ROOT [ID] | compare ROOT OLD NEW | {doctor|fleet} ROOT HOST... | plan ROOT PARTS | run ROOT COMMIT INDEX/PARTS | worker ROOT COMMIT RUN PART FILE | verify ROOT COMMIT RUN COUNT FILE...";
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;

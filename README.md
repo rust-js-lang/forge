@@ -63,6 +63,47 @@ a run supersede its result. This observes Git inputs at the boundaries,
 without tracking ignored artifacts or transient edits. Verification targets
 `verify` and `full` require a clean tree. Every invocation reruns its graph.
 
+## Schedule by CPU and memory
+
+Use a version 2 manifest to budget resources in one Forge invocation.
+Version 1 keeps its original jobs and exclusive-resource rules.
+
+```json
+{
+  "version": 2,
+  "jobs": 3,
+  "budget": {"cpus": 12, "memory_mib": 24576},
+  "tasks": [
+    {"name":"format", "argv":["cargo","fmt","--check"], "timeout_seconds":60,
+     "reserve":{"cpus":1,"memory_mib":512}},
+    {"name":"lint", "argv":["cargo","clippy","--locked"], "timeout_seconds":600,
+     "reserve":{"cpus":10,"memory_mib":6144}, "cargo_jobs":true},
+    {"name":"check", "needs":["format","lint"], "argv":["cargo","test","--locked"],
+     "timeout_seconds":600, "reserve":{"cpus":10,"memory_mib":8192}, "cargo_jobs":true}
+  ]
+}
+```
+
+Run `forge plan . check --resources` to inspect the decision without execution.
+CPU slots and MiB are positive integers. Every reservation must fit the
+declared budget. The selected graph must also fit the detected host one
+task at a time. Ready tasks may overlap only when their combined reservations
+fit both dimensions and the jobs and exclusive-resource rules allow it.
+
+Forge uses available CPU parallelism and physical memory, including visible
+cgroup v2 memory ceilings under /sys/fs/cgroup on Linux. Leave headroom
+for other applications, invisible container limits and additional worktrees.
+Reservations are estimates. Forge cannot enforce a memory ceiling or CPU
+affinity. A resource snapshot lasts for one invocation, including watch.
+
+Set `cargo_jobs` to true only for tasks that honor `CARGO_BUILD_JOBS`.
+Their CPU request can shrink to the host budget or a smaller inherited
+positive integer. Forge passes the resulting value only to that command.
+Avoid explicit Cargo job overrides. Test threads, other tools and VM CPU
+counts have independent controls. Use fixed reservations for them.
+Inspect `forge json .` for the recorded schedule. Compare requires the
+same detected capacity and allocations.
+
 ## Grove on Apple Silicon
 
 From a [Grove](https://github.com/rust-js-lang/grove) checkout, use

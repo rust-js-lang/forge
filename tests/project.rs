@@ -392,3 +392,144 @@ exec /usr/bin/git "$@"
     assert_eq!(p.report()["status"], "interrupted");
     p.cli("verify", &[], true);
 }
+
+#[test]
+fn resource_plan_and_receipts_match_and_old_graphs_stay_strict() {
+    let path = "forge.json";
+    let p = Project::new(json!([]));
+    let mut tasks = json!([
+        task("check", &[], "echo $CARGO_BUILD_JOBS >target/jobs"),
+        task("large", &["check"], "touch ran")
+    ]);
+    tasks[0]["cargo_jobs"] = json!(true);
+    tasks[0]["reserve"] = json!({"cpus":2,"memory_mib":16});
+    tasks[1]["reserve"] = json!({"cpus":1,"memory_mib":u32::MAX});
+    let mut data =
+        json!({"version":2,"jobs":2,"budget":{"cpus":2,"memory_mib":u32::MAX},"tasks":tasks});
+    let write = |spec: &Value| fs::write(p.0.join(path), spec.to_string()).unwrap();
+    write(&data);
+    p.cli("task", &["large"], false);
+    assert!(!p.0.join("target").exists());
+    assert!(
+        !p.cmd("check")
+            .env("CARGO_BUILD_JOBS", "bogus")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let plan: Value = serde_json::from_slice(
+        &p.cmd("plan")
+            .args(["check", "--resources"])
+            .env("CARGO_BUILD_JOBS", "1")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(plan["reservations"]["check"]["cpus"], 1);
+    assert!(!p.0.join("target").exists());
+    assert!(
+        p.cmd("check")
+            .env("CARGO_BUILD_JOBS", "1")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read_to_string(p.0.join("target/jobs")).unwrap(), "1\n");
+    assert_eq!(p.report()["schedule"], plan);
+    for bad in [
+        json!(0),
+        json!(-1),
+        json!(3),
+        json!(4294967296u64),
+        Value::Null,
+    ] {
+        data["tasks"][1]["reserve"]["cpus"] = bad;
+        write(&data);
+        p.cli("check", &[], false);
+    }
+    data["tasks"][1]["reserve"]["cpus"] = json!(1);
+    data["version"] = json!(1);
+    write(&data);
+    p.cli("check", &[], false);
+}
+
+#[test]
+fn ram_limits_parallelism_and_failed_spawn_drains_admitted_tasks() {
+    let p = Project::new(json!([]));
+    let mut list = json!([
+        task(
+            "a",
+            &[],
+            "mkdir target/exclusive; sleep .15; rmdir target/exclusive"
+        ),
+        task(
+            "b",
+            &[],
+            "mkdir target/exclusive; sleep .15; rmdir target/exclusive"
+        ),
+        task("check", &["a", "b"], "touch target/checked"),
+        task("broken", &["check"], "false"),
+    ]);
+    list[3]["argv"] = json!(["./no-such-command"]);
+    for t in list.as_array_mut().unwrap() {
+        t["reserve"] = json!({"cpus":1,"memory_mib":25});
+    }
+    fs::write(
+        p.0.join("forge.json"),
+        json!({"version":2,"jobs":4,"budget":{"cpus":16,"memory_mib":40},"tasks":list}).to_string(),
+    )
+    .unwrap();
+    p.cli("task", &["broken"], false);
+    assert_eq!(p.report()["profile"]["spans"][3]["status"], "spawn_error");
+    assert!(p.0.join("target/checked").exists());
+    p.cli("check", &[], true);
+}
+
+#[test]
+fn cargo_caps_are_local_and_compare_rejects_unlike_schedules() {
+    let p = Project::new(json!([]));
+    let mut a = task("compile", &[], "echo $CARGO_BUILD_JOBS >target/inside");
+    let mut b = task(
+        "check",
+        &["compile"],
+        "echo $CARGO_BUILD_JOBS >target/outside",
+    );
+    for t in [&mut a, &mut b] {
+        t["reserve"] = json!({"cpus":1,"memory_mib":16});
+    }
+    a["cargo_jobs"] = json!(true);
+    let mut spec = json!({"version":2,"jobs":2,"budget":{"cpus":2,"memory_mib":64},"tasks":[a,b]});
+    fs::write(p.0.join("forge.json"), spec.to_string()).unwrap();
+    assert!(
+        p.cmd("check")
+            .env("CARGO_BUILD_JOBS", "5")
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (name, want) in [("inside", "1\n"), ("outside", "5\n")] {
+        assert_eq!(
+            fs::read_to_string(p.0.join("target").join(name)).unwrap(),
+            want
+        );
+    }
+    let first = p.report();
+    let id = first["id"].as_str().unwrap();
+    p.cli("compare", &[id, id], true);
+    let mut changed = first.clone();
+    changed["schedule"]["host"]["cpus"] = json!(0);
+    let file = p.0.join(format!("target/forge/runs/{id}.json"));
+    p.cli("check", &[], true);
+    let second = p.report();
+    let other = second["id"].as_str().unwrap();
+    p.cli("compare", &[id, other], true);
+    fs::write(file, changed.to_string()).unwrap();
+    p.cli("compare", &[id, other], false);
+    spec["tasks"][0]["timeout_seconds"] = json!(1);
+    spec["tasks"][0]["argv"] = json!(["sleep", "20"]);
+    fs::write(p.0.join("forge.json"), spec.to_string()).unwrap();
+    p.cli("check", &[], false);
+    assert_eq!(p.report()["profile"]["spans"][0]["status"], "timeout");
+    assert_eq!(p.report()["profile"]["not_run"], json!(["check"]));
+}

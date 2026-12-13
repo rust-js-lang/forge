@@ -1,5 +1,7 @@
 //! Trusted, local, argv-only task graphs. No remote dispatch or result cache.
+mod budget;
 use crate::{Result, git, monitor, progress, watch};
+use budget::{Schedule, Size};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,6 +25,7 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u32,
+    budget: Option<Size>,
     jobs: usize,
     tasks: Vec<Task>,
 }
@@ -30,6 +33,9 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct Task {
     name: String,
+    reserve: Option<Size>,
+    #[serde(default)]
+    cargo_jobs: bool,
     argv: Vec<String>,
     timeout_seconds: u64,
     #[serde(default = "grace")]
@@ -53,15 +59,23 @@ fn name(s: &str) -> bool {
 
 impl Manifest {
     fn plan(&self, target: &str) -> Result<Vec<&Task>> {
-        if self.version != 1
+        if !matches!((self.version, self.budget), (1, None) | (2, Some(_)))
+            || self.budget.is_some_and(|b| !b.valid())
             || !(1..=16).contains(&self.jobs)
             || !(1..=128).contains(&self.tasks.len())
         {
-            return Err("expected forge.json version 1, 1..16 jobs and 1..128 tasks".into());
+            return Err(
+                "expected forge.json v1 or v2 with a positive budget, 1..16 jobs and 1..128 tasks"
+                    .into(),
+            );
         }
         let mut names = BTreeSet::new();
         for t in &self.tasks {
-            if !name(&t.name)
+            if !match (self.budget, t.reserve) {
+                (Some(b), Some(r)) => r.valid() && r.fits(b),
+                (None, None) => !t.cargo_jobs,
+                _ => false,
+            } || !name(&t.name)
                 || !names.insert(&t.name)
                 || self
                     .tasks
@@ -160,6 +174,7 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
         ("verify", []) => "verify",
         ("verify", [flag]) if flag == "--full" => "full",
         ("task" | "plan", [id]) => id,
+        ("plan", [id, flag]) if flag == "--resources" => id,
         _ => return Err("unexpected project arguments".into()),
     };
     if !git(root, &["rev-parse", "--show-prefix"])?.is_empty()
@@ -169,6 +184,11 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
     }
     let manifest: Manifest = serde_json::from_slice(&raw)?;
     let tasks = manifest.plan(target)?;
+    let schedule = Schedule::new(&manifest, &tasks)?;
+    if cmd == "plan" && args.len() == 2 {
+        println!("{}", serde_json::to_string_pretty(&schedule)?);
+        return Ok(true);
+    }
     if cmd == "plan" {
         println!(
             "{}",
@@ -234,7 +254,10 @@ pub fn dispatch(cmd: &str, root: &Path, args: &[String]) -> Result<bool> {
                 row["requested"] = json!(cmd);
                 let logs = profile.with_extension("logs");
                 fs::create_dir(&logs)?;
-                let result = run(root, &tasks, manifest.jobs, &lock, &logs, row, &raw);
+                if manifest.version == 2 {
+                    row["schedule"] = json!(schedule);
+                }
+                let result = run(root, &tasks, &schedule, &lock, &logs, row, &raw);
                 if stopped() {
                     row["status"] = json!("interrupted");
                     return Err("project interrupted".into());
@@ -288,9 +311,12 @@ struct Active<'a> {
     abort: Option<Instant>,
 }
 
-fn launch(root: &Path, t: &Task, lock: &File, logs: &Path) -> Result<Child> {
+fn launch(root: &Path, t: &Task, lock: &File, logs: &Path, schedule: &Schedule) -> Result<Child> {
     let log = File::create_new(logs.join(format!("{}.log", t.name)))?;
     let mut cmd = Command::new(&t.argv[0]);
+    if let Some(n) = schedule.jobs_for(t) {
+        cmd.env("CARGO_BUILD_JOBS", n.to_string());
+    }
     cmd.args(&t.argv[1..])
         .current_dir(root)
         .stdin(Stdio::null())
@@ -347,7 +373,7 @@ fn poll(child: &mut Child) -> io::Result<Option<std::process::ExitStatus>> {
 fn run(
     root: &Path,
     tasks: &[&Task],
-    jobs: usize,
+    schedule: &Schedule,
     lock: &File,
     logs: &Path,
     row: &mut Value,
@@ -360,9 +386,10 @@ fn run(
     let mut failed = false;
     let mut spans = vec![];
     loop {
-        while !failed && !stopped() && active.len() < jobs {
+        while !failed && !stopped() && active.len() < schedule.jobs {
             let Some(i) = pending.iter().position(|t| {
                 t.needs.iter().all(|d| done.contains(d))
+                    && schedule.admits(t, active.iter().map(|a| a.task))
                     && !active
                         .iter()
                         .any(|a| a.task.resources.iter().any(|r| t.resources.contains(r)))
@@ -381,7 +408,7 @@ fn run(
                 logs.display(),
                 t.name
             ));
-            match launch(root, t, lock, logs) {
+            match launch(root, t, lock, logs, schedule) {
                 Ok(child) => active.push(Active {
                     task: t,
                     child,
